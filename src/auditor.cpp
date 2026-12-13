@@ -697,8 +697,11 @@ std::string render_text(const AuditReport& report) {
     out << "\nFix plan: " << report.fix_result.planned << " action(s), "
         << report.fix_result.planned_reclaimed_bytes << " bytes planned";
     if (report.fix_result.applied > 0 || report.fix_result.failed > 0) {
-      out << ", " << report.fix_result.reclaimed_bytes << " bytes reclaimed, "
-          << report.fix_result.failed << " failure(s)";
+      out << ", " << report.fix_result.reclaimed_bytes << " bytes reclaimed";
+      if (report.fix_result.repacked > 0) {
+        out << ", " << report.fix_result.repacked << " repacked";
+      }
+      out << ", " << report.fix_result.failed << " failure(s)";
     }
     out << "\n";
     for (const auto& action : report.fix_result.actions) {
@@ -726,6 +729,7 @@ std::string render_json(const AuditReport& report) {
                      {"dedup", report.options.dedup},
                      {"hardlink", report.options.hardlink},
                      {"move", report.options.move},
+                     {"repack", report.options.repack},
                      {"threads", report.threads_used}};
   root["stats"] = {{"total", report.total()},
                    {"correct", report.correct},
@@ -793,13 +797,15 @@ std::string render_json(const AuditReport& report) {
                  {"replace", action.replace},
                  {"strategy", action.strategy},
                  {"applied", action.applied},
-                 {"verified", action.verified}};
+                 {"verified", action.verified},
+                 {"repack_entries", action.repack_sources.size()}};
     item["error"] = action.error.empty() ? json(nullptr) : json(action.error);
     plan.push_back(std::move(item));
   }
   root["plan"] = std::move(plan);
   root["fix"] = {{"planned", report.fix_result.planned},
                  {"applied", report.fix_result.applied},
+                 {"repacked", report.fix_result.repacked},
                  {"failed", report.fix_result.failed},
                  {"planned_reclaimed_bytes",
                   report.fix_result.planned_reclaimed_bytes},

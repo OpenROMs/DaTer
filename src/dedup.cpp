@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <string>
@@ -227,6 +228,7 @@ const char* fix_op_name(FixOp op) {
     case FixOp::Copy: return "copy";
     case FixOp::Hardlink: return "hardlink";
     case FixOp::Move: return "move";
+    case FixOp::Repack: return "repack";
     case FixOp::LinkReplace: return "link-replace";
     case FixOp::Delete: return "delete";
   }
@@ -514,8 +516,137 @@ bool entry_path(const std::vector<ContentUnit>& units, const EntryRef& ref,
   return true;
 }
 
+namespace {
+
+uint32_t crc_from_hex(const std::string& value) {
+  return static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 16));
+}
+
+struct GroupSource {
+  std::string path;
+  std::string entry;
+  bool in_zip = false;
+};
+
+bool choose_group_source(const AuditReport& report, size_t group_index,
+                         const std::unordered_set<std::string>& protected_paths,
+                         GroupSource& source) {
+  if (group_index >= report.groups.size()) return false;
+  const ContentGroup& group = report.groups[group_index];
+  bool have_loose = false;
+  bool have_zip = false;
+  GroupSource loose;
+  GroupSource zipped;
+  for (const EntryRef& ref : group.entries) {
+    std::string path;
+    bool in_zip = false;
+    if (!entry_path(report.units, ref, path, in_zip)) continue;
+    if (!in_zip && !file_exists(path)) continue;
+    GroupSource candidate;
+    candidate.path = path;
+    candidate.in_zip = in_zip;
+    if (in_zip) {
+      if (ref.unit >= report.units.size()) continue;
+      const auto& entries = report.units[ref.unit].entries();
+      if (ref.entry >= entries.size()) continue;
+      candidate.entry = entries[ref.entry].name;
+      if (!have_zip) {
+        zipped = candidate;
+        have_zip = true;
+      }
+      continue;
+    }
+    if (!have_loose) {
+      loose = candidate;
+      have_loose = true;
+    }
+    if (protected_paths.find(path) == protected_paths.end()) {
+      source = candidate;
+      return true;
+    }
+  }
+  if (have_loose) {
+    source = loose;
+    return true;
+  }
+  if (have_zip) {
+    source = zipped;
+    return true;
+  }
+  return false;
+}
+
+bool build_repack_sources(const AuditReport& report, size_t game_index,
+                          const std::unordered_set<std::string>& protected_paths,
+                          std::vector<ZipSource>& sources, std::string& error) {
+  const Game& game = report.games[game_index].game;
+  if (game.roms.empty()) {
+    error = "game has no ROMs";
+    return false;
+  }
+  for (size_t rom_index = 0; rom_index < game.roms.size(); ++rom_index) {
+    const Rom& rom = game.roms[rom_index];
+    if (rom.nodump) continue;
+    const int group_index = report.rom_groups[game_index][rom_index];
+    if (group_index < 0) {
+      error = "no content group for " + rom.name;
+      return false;
+    }
+    GroupSource source;
+    if (!choose_group_source(report, static_cast<size_t>(group_index),
+                             protected_paths, source)) {
+      error = "no source content for " + rom.name;
+      return false;
+    }
+    const ContentGroup& group = report.groups[static_cast<size_t>(group_index)];
+    ZipSource zip_source;
+    zip_source.name = rom.name;
+    if (zip_source.name.empty()) {
+      zip_source.name = game.name + "." + std::to_string(rom_index);
+    }
+    zip_source.path = source.path;
+    zip_source.source_entry = source.entry;
+    zip_source.has_expected = group.key.has_size && !group.key.crc.empty();
+    zip_source.expected_size = group.key.size;
+    zip_source.expected_crc = crc_from_hex(group.key.crc);
+    zip_source.expected_sha1 = group.key.sha1;
+    sources.push_back(std::move(zip_source));
+  }
+  if (sources.empty()) {
+    error = "game has no non-nodump ROMs";
+    return false;
+  }
+  return true;
+}
+
+std::string repack_target_for(const AuditReport& report, const Game& game) {
+  std::string name = safe_name(game.name);
+  if (!ends_with_icase(name, ".zip")) name += ".zip";
+  return to_utf8(from_utf8(report.folder) / from_utf8(name));
+}
+
+bool group_has_only_zip_sources(
+    const AuditReport& report, size_t game_index,
+    const std::unordered_set<std::string>& protected_paths) {
+  const Game& game = report.games[game_index].game;
+  for (size_t rom_index = 0; rom_index < game.roms.size(); ++rom_index) {
+    if (game.roms[rom_index].nodump) continue;
+    const int group_index = report.rom_groups[game_index][rom_index];
+    if (group_index < 0) continue;
+    GroupSource source;
+    if (choose_group_source(report, static_cast<size_t>(group_index),
+                            protected_paths, source) &&
+        source.in_zip) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
 FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
-                     bool allow_move) {
+                     bool allow_move, bool allow_repack) {
   FixResult result;
   if (report.groups.empty()) {
     report.fix_result = result;
@@ -584,14 +715,57 @@ FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
       continue;
     }
     if (!game_result.fixable) continue;
-    if (repack_blocked[game_index]) {
+
+    const bool bad_zip = repack_blocked[game_index];
+    const bool missing_repack =
+        allow_repack && game_result.status == SetStatus::Missing &&
+        group_has_only_zip_sources(report, game_index, protected_paths);
+    if (bad_zip || missing_repack) {
+      const std::string target =
+          bad_zip ? game_result.matched_path
+                  : repack_target_for(report, game_result.game);
       FixAction action;
-      action.target = game_result.matched_path;
-      action.strategy = "blocked";
-      action.error = "repacking a ZIP is not supported yet";
+      action.op = FixOp::Repack;
+      action.target = target;
+      action.strategy = "repack";
+      action.replace = file_exists(target);
+      for (size_t rom_index = 0; rom_index < game_result.game.roms.size();
+           ++rom_index) {
+        if (game_result.game.roms[rom_index].nodump) continue;
+        const int group_index = report.rom_groups[game_index][rom_index];
+        if (group_index >= 0) {
+          action.group_index = static_cast<size_t>(group_index);
+          break;
+        }
+      }
+      if (planned_targets.find(target) != planned_targets.end()) {
+        action.strategy = "blocked";
+        action.error = "target already planned by another game";
+        result.actions.push_back(action);
+        continue;
+      }
+      if (!allow_repack) {
+        action.strategy = "blocked";
+        action.error = "repacking a ZIP requires --repack";
+        result.actions.push_back(action);
+        continue;
+      }
+      std::string repack_error;
+      if (!build_repack_sources(report, game_index, protected_paths,
+                                action.repack_sources, repack_error)) {
+        action.strategy = "blocked";
+        action.error = "cannot repack: " + repack_error;
+        result.actions.push_back(action);
+        continue;
+      }
+      for (const ZipSource& source : action.repack_sources) {
+        if (source.has_expected) action.bytes += source.expected_size;
+      }
+      planned_targets.insert(target);
       result.actions.push_back(action);
       continue;
     }
+
     for (size_t rom_index = 0; rom_index < game_result.game.roms.size();
          ++rom_index) {
       const Rom& rom = game_result.game.roms[rom_index];
@@ -638,7 +812,7 @@ FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
       if (source.empty()) {
         action.op = FixOp::Copy;
         action.strategy = "blocked";
-        action.error = "no loose source; repacking a ZIP is not supported yet";
+        action.error = "no loose source; use --repack to rebuild a ZIP";
         result.actions.push_back(action);
         continue;
       }
@@ -738,6 +912,7 @@ bool apply_fixes(FixResult& result, bool apply, std::vector<std::string>& log,
                  std::string& error) {
   error.clear();
   result.applied = 0;
+  result.repacked = 0;
   result.failed = 0;
   result.reclaimed_bytes = 0;
   std::unordered_set<size_t> failed_groups;
@@ -866,6 +1041,83 @@ bool apply_fixes(FixResult& result, bool apply, std::vector<std::string>& log,
     ++result.applied;
     log.push_back(std::string(strategy == "hardlink" ? "hardlinked: " : "copied: ") +
                   action.source + " -> " + action.target);
+  }
+
+  for (FixAction& action : result.actions) {
+    if (action.op != FixOp::Repack) continue;
+    if (!action.error.empty()) {
+      ++result.failed;
+      failed_groups.insert(action.group_index);
+      continue;
+    }
+    if (!apply) {
+      log.push_back("would repack: " + action.target + " (" +
+                    std::to_string(action.repack_sources.size()) +
+                    " entries)");
+      continue;
+    }
+    const fs::path target = from_utf8(action.target);
+    std::string parent_error;
+    if (!ensure_parent(target, parent_error)) {
+      fail(action, parent_error);
+      continue;
+    }
+    const std::string temp = temp_path_for(target);
+    const fs::path temp_path = from_utf8(temp);
+    std::string stale_error;
+    remove_file(temp_path, stale_error);
+
+    std::string write_error;
+    if (!zip_write_canonical(temp, action.repack_sources, write_error)) {
+      std::string ignored;
+      remove_file(temp_path, ignored);
+      fail(action, "repack failed: " + write_error);
+      continue;
+    }
+    std::string verify_error;
+    if (!zip_verify_sources(temp, action.repack_sources, verify_error)) {
+      std::string ignored;
+      remove_file(temp_path, ignored);
+      fail(action, "repack verification failed: " + verify_error);
+      continue;
+    }
+
+    const std::string backup = temp_path_for(target) + ".bak";
+    const fs::path backup_path = from_utf8(backup);
+    std::string backup_stale;
+    remove_file(backup_path, backup_stale);
+    const bool had_target = file_exists(action.target);
+    std::error_code ec;
+    if (had_target) {
+      fs::rename(target, backup_path, ec);
+      if (ec) {
+        std::string ignored;
+        remove_file(temp_path, ignored);
+        fail(action, "cannot stage old ZIP: " + ec.message());
+        continue;
+      }
+    }
+    fs::rename(temp_path, target, ec);
+    if (ec) {
+      if (had_target) {
+        std::error_code restore_ec;
+        fs::rename(backup_path, target, restore_ec);
+      }
+      std::string ignored;
+      remove_file(temp_path, ignored);
+      fail(action, "cannot install repacked ZIP: " + ec.message());
+      continue;
+    }
+    if (had_target) {
+      std::string ignored;
+      remove_file(backup_path, ignored);
+    }
+    action.applied = true;
+    action.verified = true;
+    ++result.applied;
+    ++result.repacked;
+    log.push_back("repacked: " + action.target + " (" +
+                  std::to_string(action.repack_sources.size()) + " entries)");
   }
 
   for (FixAction& action : result.actions) {

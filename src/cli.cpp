@@ -20,6 +20,7 @@ struct CliOptions {
   bool dedup = false;
   bool hardlink = false;
   bool move = false;
+  bool repack = false;
   bool recursive = true;
   bool help = false;
   bool version = false;
@@ -42,6 +43,7 @@ void print_usage(std::ostream& out) {
       << "  --dedup            Group identical content and show a dedup plan\n"
       << "  --hardlink         Prefer hardlinks when applying dedup fixes\n"
       << "  --move             Allow moving a source instead of copying it\n"
+      << "  --repack           Rebuild fixable sets from ZIP entries (requires --fix)\n"
       << "  --fix              Apply renames and, with --dedup, the dedup plan\n"
       << "  -h, --help         Show this help\n"
       << "  -V, --version      Show the version\n\n"
@@ -90,6 +92,8 @@ bool parse_args(int argc, char** argv, CliOptions& options, std::string& error) 
       options.hardlink = true;
     } else if (arg == "--move") {
       options.move = true;
+    } else if (arg == "--repack") {
+      options.repack = true;
     } else if (arg == "--fix") {
       options.fix = true;
       options.rename = true;
@@ -146,6 +150,12 @@ int main(int argc, char** argv) {
     print_usage(std::cerr);
     return 2;
   }
+  if (cli.repack && !cli.fix) {
+    std::cerr << "Error: --repack requires --fix\n\n";
+    print_usage(std::cerr);
+    return 2;
+  }
+  if (cli.repack) cli.dedup = true;
 
   dater::AuditOptions options;
   options.hash_md5 = cli.md5;
@@ -153,6 +163,7 @@ int main(int argc, char** argv) {
   options.dedup = cli.dedup;
   options.hardlink = cli.hardlink;
   options.move = cli.move;
+  options.repack = cli.repack;
   options.recursive = cli.recursive;
   options.threads = cli.threads;
 
@@ -197,7 +208,8 @@ int main(int argc, char** argv) {
       }
       report = std::move(refreshed);
     }
-    dater::FixResult plan = dater::plan_fixes(report, cli.hardlink, cli.move);
+    dater::FixResult plan =
+        dater::plan_fixes(report, cli.hardlink, cli.move, cli.repack);
     if (cli.fix) {
       std::vector<std::string> log;
       std::string fix_error;

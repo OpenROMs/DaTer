@@ -23,6 +23,7 @@ struct AuditOptions {
   bool dedup = false;     // compute alternate-header hashes and dedup detail
   bool hardlink = false;  // prefer hardlinks when applying fixes
   bool move = false;      // allow moving a source instead of copying
+  bool repack = false;    // allow rebuilding bad/missing sets as ZIPs
   unsigned threads = 0;   // 0 = hardware_concurrency()
 };
 

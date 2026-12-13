@@ -13,6 +13,7 @@ set(DATER_SOURCES
   src/header.cpp
   src/hash.cpp
   src/zip.cpp
+  src/zip_writer.cpp
   src/dat_parser.cpp
   src/dedup.cpp
   src/auditor.cpp
@@ -107,6 +108,7 @@ if(DATER_BUILD_TESTS)
     tests/test_auditor.cpp
     tests/test_fix_planner.cpp
     tests/test_content_unit.cpp
+    tests/test_zip_writer.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE

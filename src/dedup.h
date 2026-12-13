@@ -7,6 +7,7 @@
 
 #include "content_unit.h"
 #include "model.h"
+#include "zip_writer.h"
 
 namespace dater {
 
@@ -54,7 +55,7 @@ struct DedupStats {
   size_t fixable_games = 0;
 };
 
-enum class FixOp { Copy, Hardlink, Move, LinkReplace, Delete };
+enum class FixOp { Copy, Hardlink, Move, Repack, LinkReplace, Delete };
 
 const char* fix_op_name(FixOp op);
 
@@ -70,12 +71,14 @@ struct FixAction {
   bool verified = false;
   std::string error;
   ContentKey expected;
+  std::vector<ZipSource> repack_sources;
 };
 
 struct FixResult {
   std::vector<FixAction> actions;
   size_t planned = 0;
   size_t applied = 0;
+  size_t repacked = 0;
   size_t failed = 0;
   uint64_t planned_reclaimed_bytes = 0;
   uint64_t reclaimed_bytes = 0;
@@ -96,7 +99,7 @@ bool entry_path(const std::vector<ContentUnit>& units, const EntryRef& ref,
                 std::string& path, bool& in_zip);
 
 FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
-                     bool allow_move);
+                     bool allow_move, bool allow_repack = false);
 bool apply_fixes(FixResult& result, bool apply, std::vector<std::string>& log,
                  std::string& error);
 
