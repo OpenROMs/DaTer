@@ -725,34 +725,42 @@ const char* chd_status_name(ChdStatus status) {
   return "io_error";
 }
 
-bool audit(const std::string& dat_path, const std::string& folder,
-           const AuditOptions& options, AuditReport& report,
-           std::string& error) {
+bool scan_units(const std::string& folder, const AuditOptions& options,
+                std::vector<ContentUnit>& units,
+                std::vector<std::string>& disc_paths, unsigned& threads_used,
+                std::string& error) {
   error.clear();
-  report = AuditReport{};
-  report.folder = folder;
-  report.options = options;
-  if (!parse_dat_file(dat_path, report.dat, error)) return false;
-
+  units.clear();
+  disc_paths.clear();
   const fs::path root = from_utf8(folder);
-  std::vector<ContentUnit> units;
-  std::vector<std::string> disc_paths;
   if (!collect_units(root, options.recursive, units, disc_paths, error)) {
     return false;
   }
-  report.disc_paths = std::move(disc_paths);
-
   const unsigned threads = resolve_threads(options.threads);
-  report.threads_used = threads;
-  {
-    ThreadPool pool(threads);
-    for (auto& unit : units) {
-      Unit* whole = unit.as_whole_file();
-      if (whole == nullptr) continue;
-      pool.submit([whole, &options] { hash_unit(*whole, options); });
-    }
-    pool.wait();
+  threads_used = threads;
+  ThreadPool pool(threads);
+  for (auto& unit : units) {
+    Unit* whole = unit.as_whole_file();
+    if (whole == nullptr) continue;
+    pool.submit([whole, &options] { hash_unit(*whole, options); });
   }
+  pool.wait();
+  return true;
+}
+
+bool audit_scanned(const Dat& dat, const std::string& folder,
+                   const AuditOptions& options,
+                   const std::vector<ContentUnit>& units,
+                   const std::vector<std::string>& disc_paths,
+                   unsigned threads_used, AuditReport& report,
+                   std::string& error) {
+  error.clear();
+  report = AuditReport{};
+  report.dat = dat;
+  report.folder = folder;
+  report.options = options;
+  report.threads_used = threads_used;
+  report.disc_paths = disc_paths;
 
   Index index;
   for (size_t i = 0; i < units.size(); ++i) {
@@ -772,7 +780,7 @@ bool audit(const std::string& dat_path, const std::string& folder,
   }
   report.games.resize(game_indices.size());
   {
-    ThreadPool pool(threads);
+    ThreadPool pool(threads_used);
     for (size_t slot = 0; slot < game_indices.size(); ++slot) {
       const size_t i = game_indices[slot];
       pool.submit([&, i, slot] {
@@ -798,7 +806,7 @@ bool audit(const std::string& dat_path, const std::string& folder,
   }
   std::sort(report.unknown_paths.begin(), report.unknown_paths.end());
 
-  report.units = std::move(units);
+  report.units = units;
   for (const ContentUnit& unit : report.units) {
     if (!unit.is_disc()) continue;
     GameCubeInfo info;
@@ -819,11 +827,29 @@ bool audit(const std::string& dat_path, const std::string& folder,
     }
     report.gamecube.push_back(std::move(info));
   }
+  const fs::path root = from_utf8(folder);
   report.chd = inspect_chd_files(report.disc_paths, root, report.dat);
   report.platform_hints = collect_platform_hints(report);
   report.groups = build_groups(report.units, report.dat);
   compute_dedup(report, report.groups);
   return true;
+}
+
+bool audit(const std::string& dat_path, const std::string& folder,
+           const AuditOptions& options, AuditReport& report,
+           std::string& error) {
+  error.clear();
+  report = AuditReport{};
+  Dat dat;
+  if (!parse_dat_file(dat_path, dat, error)) return false;
+  std::vector<ContentUnit> units;
+  std::vector<std::string> disc_paths;
+  unsigned threads_used = 1;
+  if (!scan_units(folder, options, units, disc_paths, threads_used, error)) {
+    return false;
+  }
+  return audit_scanned(dat, folder, options, units, disc_paths, threads_used,
+                       report, error);
 }
 
 std::string render_text(const AuditReport& report) {
@@ -1142,10 +1168,16 @@ std::string render_json(const AuditReport& report) {
 }
 
 bool rename_misnamed(AuditReport& report, bool apply, std::vector<std::string>& log,
-                     std::string& error) {
+                     std::string& error,
+                     const std::vector<std::string>* only_paths) {
   bool ok = true;
   for (auto& result : report.games) {
     if (result.status != SetStatus::Misnamed) continue;
+    if (only_paths != nullptr &&
+        std::find(only_paths->begin(), only_paths->end(), result.matched_path) ==
+            only_paths->end()) {
+      continue;
+    }
     if (result.suggested_name.empty() || result.matched_path.empty()) continue;
     bool disc = false;
     for (const ContentUnit& unit : report.units) {

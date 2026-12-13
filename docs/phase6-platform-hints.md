@@ -18,11 +18,10 @@ hint, so existing extension/name classification is unchanged.
 
 ## Contract
 
-- Hints are report-only today. They are exposed as
+- Hints are report-only for single-DAT audits. They are exposed as
   `AuditReport::platform_hints` and JSON `platform_hints[]`:
   `{ "path": "saturn.bin", "platform": "saturn", "label": "Sega Saturn" }`.
 - `format_class.h` remains the only Cartridge/Disc decision point.
-- Matching, dedup, fix, repack, rename and organize do not consume hints.
-- DaTer currently loads one DAT per run. Multi-DAT loading and using a hint to
-  choose which DAT to try first is a follow-up; this phase intentionally does
-  not add `--dat-dir`.
+- Single-DAT matching, dedup, fix, repack, rename and organize do not consume
+  hints. Phase 7 uses them only as a checksum tie-breaker between DATs loaded
+  with `--dat-dir`; see `docs/phase7-multi-dat-routing.md`.

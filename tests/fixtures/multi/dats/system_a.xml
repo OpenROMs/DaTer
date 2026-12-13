@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<datafile>
+  <header><name>Sega - Saturn</name></header>
+  <game name="Alpha">
+    <description>Alpha</description>
+    <rom name="Alpha.bin" size="13" crc="87997f10"/>
+  </game>
+  <game name="Saturn Shared">
+    <description>Saturn Shared</description>
+    <rom name="Saturn Shared.bin" size="4096" crc="73ae769a"/>
+  </game>
+  <game name="Plain Shared A">
+    <description>Plain Shared A</description>
+    <rom name="Plain Shared A.bin" size="15" crc="5d7632e6"/>
+  </game>
+</datafile>

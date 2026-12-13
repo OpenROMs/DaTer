@@ -114,12 +114,27 @@ bool audit(const std::string& dat_path, const std::string& folder,
            const AuditOptions& options, AuditReport& report,
            std::string& error);
 
+// Lower-level pieces used by the multi-DAT router. scan_units() collects and
+// hashes the folder once; audit_scanned() reuses that scan for each DAT.
+bool scan_units(const std::string& folder, const AuditOptions& options,
+                std::vector<ContentUnit>& units,
+                std::vector<std::string>& disc_paths, unsigned& threads_used,
+                std::string& error);
+bool audit_scanned(const Dat& dat, const std::string& folder,
+                   const AuditOptions& options,
+                   const std::vector<ContentUnit>& units,
+                   const std::vector<std::string>& disc_paths,
+                   unsigned threads_used, AuditReport& report,
+                   std::string& error);
+
 std::string render_text(const AuditReport& report);
 std::string render_json(const AuditReport& report);
 
 // Renames Misnamed sets to their DAT names. When `apply` is false only the
 // planned operations are recorded. Every action is appended to `log`.
+// `only_paths`, when non-null, restricts renames to routed units.
 bool rename_misnamed(AuditReport& report, bool apply, std::vector<std::string>& log,
-                     std::string& error);
+                     std::string& error,
+                     const std::vector<std::string>* only_paths = nullptr);
 
 }  // namespace dater

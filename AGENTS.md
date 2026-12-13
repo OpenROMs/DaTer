@@ -24,13 +24,14 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/disc/chd.{h,cpp}` | Read-only CHD v4/v5 header parser and embedded SHA1 reader. No decompression, hunk extraction or write path. |
 | `src/disc/platform_sniff.{h,cpp}` | Read-only content signature hints for Saturn, Sega CD, PC-Engine CD and Neo Geo CD. Additive only. |
 | `src/organizer.{h,cpp}` | DAT-driven layout planner and verified copy/hardlink/move application. |
+| `src/dat_router.{h,cpp}` | Multi-DAT loading, checksum-primary routing, platform-hint tie-breaking, and routed organizer plans. |
 | `src/safe_name.h` | Shared `safe_filename()` used by `--rename` and `--organize`. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom`/`Disk` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
 | `src/model.h` | Shared `Entry`/`Unit` scanning model. |
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` carries real read-only GameCube blocks. |
 | `src/format_class.h` | Cartridge-vs-disc classifier (disc extensions plus optional header signatures). |
 | `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move/repack planner. |
-| `src/auditor.{h,cpp}` | Folder scanning, checksum index, thread pool, classification, rename planner, text/JSON renderers. |
+| `src/auditor.{h,cpp}` | Folder scanning (`scan_units`), per-DAT matching/reporting (`audit_scanned`), checksum index, thread pool, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation (`dater_version`, `dater_audit_json`, …). |
 | `src/cli.cpp` | `dater` command-line front end. |
 | `third_party/miniz/` | Vendored miniz (zlib license). |
@@ -69,6 +70,8 @@ Acceptance smoke tests:
 ./build/dater --dat tests/fixtures/chd.dat --folder tests/fixtures/chd --json
 ./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/platform --json
 ./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --organize /tmp/dater-sorted --json
+./build/dater --dat-dir tests/fixtures/multi/dats --folder tests/fixtures/multi/roms --json
+./build/dater --dat-dir tests/fixtures/multi/dats --folder tests/fixtures/multi/roms --organize /tmp/dater-multi-sorted --json
 ```
 
 The first configure fetches the Catch2 v2.13.10 single header via
@@ -134,8 +137,8 @@ The first configure fetches the Catch2 v2.13.10 single header via
   silently skipped.
 - `src/disc/platform_sniff.cpp` reads at most 4096 bytes and reports
   `platform_hints[]`. It is a hint layer only: never use it to override
-  `format_class.h` or to change matching results. DaTer currently accepts one
-  DAT per run; multi-DAT selection based on hints is a follow-up.
+  `format_class.h` or to change single-DAT matching results. With `--dat-dir`,
+  `dat_router` may use it only to break a checksum tie between DATs.
 - Other disc files are recorded in `AuditReport::disc_paths` and reported as
   unsupported. Never silently classify a disc as a cartridge.
 - Disc units (`is_disc()`) and CHD files are excluded from content groups,
@@ -157,7 +160,27 @@ The first configure fetches the Catch2 v2.13.10 single header via
 - Alternate-header detection is fixed to the researched offsets: NES/FDS 16,
   Lynx 64, SNES 512, A7800 128, PCE 512, PSID 118/124, SPC 256.
 - Dedup reporting is additive. The four `SetStatus` values and existing JSON
-  fields must not change; `fixable`, `dedup`, `organize`, `plan` and `fix` are new fields.
+  fields must not change; `fixable`, `dedup`, `organize`, `plan` and `fix` are new fields. `routing` and `dats` are multi-DAT-only additions.
+
+### Multi-DAT routing
+
+- `--dat` and `--dat-dir` are mutually exclusive. `--dat-dir` loads every
+  `.dat`/`.xml` through `dat_parser`; do not add a second DAT parser.
+- `scan_units()` scans/hashes once. `audit_scanned()` reuses that scan for each
+  DAT. Do not rescan the folder or rebuild matching/indexing logic in the
+  router.
+- Routing candidates come only from `Correct`/`Misnamed` checksum matches.
+  One candidate routes directly. Multiple candidates use `platform_hints[]`
+  to narrow DATs by name/description/path; if exactly one remains, route it.
+  Otherwise report `ambiguous` with every candidate. Never assign the first
+  DAT. No candidate means `unmatched`; a hint alone must not create a match.
+- `--dat-dir` JSON adds `routing` and `dats[]`. Single-`--dat` output and JSON
+  shape must stay unchanged; routing is additive and multi-only.
+- `--organize` with `--dat-dir` plans per DAT using the routed unit paths and
+  the existing `plan_organize()`/`apply_fixes()` path. Do not add a second
+  organizer or move implementation. Ambiguous units are excluded.
+- `--dedup` and `--repack` are rejected with `--dat-dir` until a per-DAT
+  content-group story exists.
 
 ### Organize safety
 

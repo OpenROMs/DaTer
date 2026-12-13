@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dater VERSION 0.6.0 LANGUAGES C CXX)
+project(dater VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ set(DATER_SOURCES
   src/disc/chd.cpp
   src/disc/platform_sniff.cpp
   src/dat_parser.cpp
+  src/dat_router.cpp
   src/dedup.cpp
   src/auditor.cpp
   src/organizer.cpp
@@ -117,6 +118,7 @@ if(DATER_BUILD_TESTS)
     tests/test_chd.cpp
     tests/test_platform_sniff.cpp
     tests/test_organizer.cpp
+    tests/test_dat_router.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -209,4 +211,20 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_organize_json PROPERTIES
     PASS_REGULAR_EXPRESSION "\"organize\"[ ]*:")
+
+  add_test(NAME dater_cli_dat_dir_json
+    COMMAND dater_cli
+      --dat-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multi/dats
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multi/roms
+      --json)
+  set_tests_properties(dater_cli_dat_dir_json PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"routing\"[ ]*:")
+
+  add_test(NAME dater_cli_dat_and_dat_dir_error
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample.dat
+      --dat-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multi/dats
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multi/roms)
+  set_tests_properties(dater_cli_dat_and_dat_dir_error PROPERTIES
+    PASS_REGULAR_EXPRESSION "mutually exclusive")
 endif()

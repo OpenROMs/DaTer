@@ -54,7 +54,8 @@ struct OrganizePlan {
 // Builds a dry-run layout plan from Correct/Misnamed game results. Disc units
 // are excluded, matching the read-only disc policy.
 OrganizePlan plan_organize(const AuditReport& report, const std::string& root,
-                           bool prefer_hardlink, bool allow_move);
+                           bool prefer_hardlink, bool allow_move,
+                           const std::vector<std::string>* only_paths = nullptr);
 
 // Reuses apply_fixes() for copy/hardlink/move. When `apply` is false, only
 // logs the actions and leaves the filesystem untouched.

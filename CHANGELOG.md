@@ -4,6 +4,46 @@ All notable changes to DaTer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-13
+
+### Added
+
+- `--dat-dir <dir>`: loads every `.dat`/`.xml` DAT through the existing
+  `dat_parser` and audits a mixed folder against all of them. `--dat` and
+  `--dat-dir` are mutually exclusive.
+- `src/dat_router.{h,cpp}`: checksum-primary routing across loaded DATs.
+  One matching DAT routes directly; multiple matches are narrowed by matching
+  the unit's `platform_hints[]` against DAT name/description/path. Unresolved
+  duplicates are reported as `ambiguous` with every candidate; no match is
+  `unmatched`.
+- Multi-DAT JSON: top-level `routing` summary with per-DAT
+  matched/misnamed/bad/missing/routed counts, `ambiguous[]`, `hint_resolved[]`
+  and `unmatched[]`, plus a `dats[]` array whose entries keep the existing
+  per-DAT report shape.
+- `--organize` with `--dat-dir`: routed units are planned per DAT through the
+  existing organizer, so each set lands under its own matched DAT's name.
+  Ambiguous units are excluded.
+- Synthetic two-DAT fixtures and tests for disjoint routing, `.dat`/`.xml`
+  loading, hint-resolved duplicates, ambiguous duplicates without a hint,
+  unmatched files, per-DAT organize placement, multi-DAT JSON, and the
+  mutually exclusive CLI flags.
+
+### Changed
+
+- The version is now 0.7.0.
+- `src/auditor.cpp` exposes `scan_units()` and `audit_scanned()` so the router
+  scans/hashes once and reuses the existing index/matching code per DAT.
+- `rename_misnamed()` accepts an optional routed-path filter for multi-DAT
+  `--fix`.
+- `plan_organize()` accepts an optional routed-path filter; single-DAT calls
+  are unchanged.
+- `--dedup` and `--repack` are rejected with `--dat-dir` for now.
+
+### Notes
+
+- Single-`--dat` output and JSON shape are unchanged; `routing`/`dats` only
+  appear with `--dat-dir`.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

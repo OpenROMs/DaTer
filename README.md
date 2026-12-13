@@ -16,7 +16,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 
 - **License:** GPL-3.0-only
 - **Language:** C++17
-- **Version:** 0.6.0
+- **Version:** 0.7.0
 
 ## Features
 
@@ -42,6 +42,12 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
   It is dry-run by default and reuses the same copy/hardlink/move safety model
   as dedup: verify the destination before removing any source, never overwrite
   different content, and treat identical destinations as already organized.
+- **Multi-DAT auto-routing.** `--dat-dir <dir>` loads every `.dat`/`.xml` in a
+  folder, routes each scanned unit by exact checksum first, and uses content
+  platform hints only to break ties between DATs. A checksum that matches
+  several DATs without a resolving hint is reported as `ambiguous`; it is
+  never silently assigned to the first match. See
+  `docs/phase7-multi-dat-routing.md`.
 - **ZIP repacking.** `--repack` rebuilds a bad or missing set from entries
   scattered across other ZIPs. The new archive is re-read and verified against
   the DAT before the old archive is replaced; any mismatch removes the partial
@@ -126,13 +132,21 @@ root.
 
 # Move instead of copy; the source is removed only after destination verification
 ./build/dater --dat no-intro.xml --folder /roms --organize /sorted --move --fix
+
+# Load a folder of per-system DATs and route a mixed folder
+./build/dater --dat-dir /dats --folder /mixed --json
+
+# Route and organize each set under its own matched DAT's name
+./build/dater --dat-dir /dats --folder /mixed --organize /sorted
+./build/dater --dat-dir /dats --folder /mixed --organize /sorted --fix
 ```
 
 ### Options
 
 | Option | Description |
 |--------|-------------|
-| `--dat <file>` | Logiqx XML or ClrMamePro DAT file (required) |
+| `--dat <file>` | Logiqx XML or ClrMamePro DAT file (required unless `--dat-dir`) |
+| `--dat-dir <dir>` | Folder of `.dat`/`.xml` DATs, one per system (mutually exclusive with `--dat`) |
 | `--folder <dir>` | Folder containing ROMs and ZIP archives (required) |
 | `--json` | Emit the audit report as JSON |
 | `--threads <n>` | Worker threads (default: one per CPU core) |
@@ -181,7 +195,7 @@ CHD files are reported separately under `discs.chd[]`:
 ```json
 {
   "tool": "dater",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "dat": {
     "path": "tests/fixtures/sample.dat",
     "name": "Sample DAT",
@@ -279,6 +293,58 @@ CHD files are reported separately under `discs.chd[]`:
 }
 ```
 
+`--dat-dir` adds a top-level `routing` summary and a `dats[]` array. Each
+`dats[]` entry is the same per-DAT report shape shown above, including its own
+`dat`, `stats`, `games` and `organize` sections. The `dats[]` entry below is
+truncated for brevity.
+
+```json
+{
+  "tool": "dater",
+  "version": "0.7.0",
+  "mode": "multi_dat",
+  "dat_dir": "tests/fixtures/multi/dats",
+  "folder": "tests/fixtures/multi/roms",
+  "routing": {
+    "routed": 3,
+    "dats": [
+      {
+        "name": "Sega - Saturn",
+        "path": "tests/fixtures/multi/dats/system_a.xml",
+        "matched": 1,
+        "misnamed": 2,
+        "bad": 0,
+        "missing": 0,
+        "routed": 2
+      }
+    ],
+    "hint_resolved": [
+      {
+        "path": "saturn_shared.bin",
+        "dat": "Sega - Saturn",
+        "platform_hint": "saturn"
+      }
+    ],
+    "ambiguous": [
+      {
+        "path": "plain_shared.bin",
+        "candidates": ["Sega - Saturn", "Sega - Sega CD"],
+        "platform_hint": null
+      }
+    ],
+    "unmatched": ["unknown.bin"]
+  },
+  "dats": [
+    {
+      "dat": {
+        "name": "Sega - Saturn",
+        "path": "tests/fixtures/multi/dats/system_a.xml"
+      }
+    }
+  ]
+}
+```
+
 ## Architecture
 
 | Path | Purpose |
@@ -298,6 +364,7 @@ CHD files are reported separately under `discs.chd[]`:
 | `src/format_class.h` | Cartridge-vs-disc classifier (extensions plus optional header signatures). |
 | `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move/repack planner. |
 | `src/organizer.{h,cpp}` | DAT-driven layout planning and verified copy/hardlink/move application. |
+| `src/dat_router.{h,cpp}` | Multi-DAT loading, checksum-primary routing, hint tie-breaking, and routed organizer plans. |
 | `src/safe_name.h` | The shared `safe_filename()` used by `--rename` and `--organize`. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation over the auditor. |
@@ -341,13 +408,21 @@ CHD files are reported separately under `discs.chd[]`:
   from dedup, fix, repack, rename and organize actions.
 - **Platform hints.** `src/disc/platform_sniff.cpp` probes the first 4 KiB for
   known Saturn/Sega CD/PC-Engine CD/Neo Geo CD signatures and reports them in
-  `platform_hints[]`. This is a hint layer, not a classifier; no matching
-  decision changes. Multi-DAT selection based on these hints is a follow-up
-  because DaTer currently loads one DAT per run.
+  `platform_hints[]`. This is a hint layer, not a classifier; no single-DAT
+  matching decision changes. `--dat-dir` uses it only to break a checksum tie
+  between DATs, never to create a match on its own.
 - **Canonical ZIP caveat.** The writer is layout-only. Byte identity with a
   reference TorrentZip archive also depends on the exact deflate stream; miniz
   is not guaranteed to match zlib 1.1.3/1.2.x at level 9. Use
   `zip_is_byte_identical_to_reference()` only as an experimental pair check.
+- **Multi-DAT routing.** `src/dat_router.cpp` parses each DAT through the
+  existing `dat_parser`, scans/hashes the folder once through `scan_units()`,
+  and calls `audit_scanned()` per DAT. Routing candidates come from
+  `Correct`/`Misnamed` checksum matches only. One candidate is routed directly.
+  Multiple candidates are narrowed by matching the unit's `platform_hints[]`
+  against the DAT name/description/path; a single remaining candidate wins,
+  otherwise the unit is `ambiguous` with every candidate listed. No candidate
+  means `unmatched`. A hint is never used without a checksum candidate.
 - **Organize layout.** `src/organizer.cpp` considers `Correct` and `Misnamed`
   games only. A single-file set goes to
   `<root>/<DAT name>/<canonical game name><source extension>`; a ZIP set goes
@@ -386,6 +461,10 @@ The suite covers:
 - Header detection for all supported console formats, payload hashing, content
   grouping, CRC-collision splitting, incomplete tuples, alternate-header
   matching for loose files and ZIP entries, and fixable-game reporting.
+- Multi-DAT routing: disjoint checksums, `.dat`/`.xml` loading, hint-resolved
+  duplicate checksums, ambiguous duplicate checksums without a hint, unmatched
+  files, per-DAT organize placement, multi-DAT JSON shape, and the mutually
+  exclusive `--dat`/`--dat-dir` CLI error.
 - Organizer path planning, sanitizer reuse, multi-file directory sets, dry-run
   vs. real copy, move success, different/identical destination conflicts, and
   a forced-corruption move rollback that leaves the source untouched.
@@ -410,19 +489,20 @@ The suite covers:
 
 ## Roadmap
 
-Not in 0.5.0, deliberately:
+Not in 0.7.0, deliberately:
 
 - GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
 - Disc writing, block extraction/storage, or disc-image rebuilding. GameCube
   metadata and CHD header reporting are read-only; Wii and other disc formats
   are not implemented.
 - CHD decompression, hunk/track extraction, or chdman/nintool invocation.
-- Multi-DAT loading and platform-hint-driven DAT selection. DaTer currently
-  accepts one `--dat` per run; hints are report-only until multi-DAT support
-  lands.
 - Feeding disc blocks into dedup, fix or repack actions.
 - Frontend-specific organizer templates (Batocera/RetroDECK/ES-DE layouts).
   The current organizer intentionally implements one simple DAT-driven layout.
+- Multi-DAT dedup/repack. `--dedup` and `--repack` are rejected with
+  `--dat-dir` until the routing layer has a per-DAT content-group story.
+- Hint-only routing. A platform hint can break a checksum tie, but it cannot
+  create a match when no DAT checksum matches the file.
 - FUSE/VFS mounting or on-the-fly disc views.
 - Exact TorrentZip byte-identical output. DaTer writes a canonical layout but
   does not claim reference-zlib deflate identity.

@@ -19,7 +19,7 @@ extern "C" {
 #  define DATER_API __attribute__((visibility("default")))
 #endif
 
-#define DATER_VERSION "0.6.0"
+#define DATER_VERSION "0.7.0"
 
 /* Options for dater_audit_json(). Zero-initialise the struct and override
  * what you need; `threads == 0` means one worker per CPU core. */

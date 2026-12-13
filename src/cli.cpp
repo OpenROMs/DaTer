@@ -6,12 +6,14 @@
 #include <vector>
 
 #include "auditor.h"
+#include "dat_router.h"
 #include "dater.h"
 
 namespace {
 
 struct CliOptions {
   std::string dat;
+  std::string dat_dir;
   std::string folder;
   bool json = false;
   bool md5 = false;
@@ -32,9 +34,11 @@ struct CliOptions {
 void print_usage(std::ostream& out) {
   out << "DaTer " << DATER_VERSION << " - cross-platform ROM auditor\n\n"
       << "Usage:\n"
-      << "  dater --dat <file> --folder <dir> [options]\n\n"
+      << "  dater --dat <file> --folder <dir> [options]\n"
+      << "  dater --dat-dir <dir> --folder <dir> [options]\n\n"
       << "Options:\n"
       << "  --dat <file>       Logiqx XML or ClrMamePro DAT file\n"
+      << "  --dat-dir <dir>    Folder of .dat/.xml files, one per system\n"
       << "  --folder <dir>     Folder containing ROMs and ZIP archives\n"
       << "  --json             Emit the audit report as JSON\n"
       << "  --threads <n>      Worker threads (default: CPU cores)\n"
@@ -110,6 +114,10 @@ bool parse_args(int argc, char** argv, CliOptions& options, std::string& error) 
       if (!need_value(i, arg, options.dat)) return false;
     } else if (arg.rfind("--dat=", 0) == 0) {
       options.dat = arg.substr(6);
+    } else if (arg == "--dat-dir") {
+      if (!need_value(i, arg, options.dat_dir)) return false;
+    } else if (arg.rfind("--dat-dir=", 0) == 0) {
+      options.dat_dir = arg.substr(10);
     } else if (arg == "--folder") {
       if (!need_value(i, arg, options.folder)) return false;
     } else if (arg.rfind("--folder=", 0) == 0) {
@@ -134,6 +142,84 @@ bool parse_args(int argc, char** argv, CliOptions& options, std::string& error) 
   return true;
 }
 
+int run_multi(const CliOptions& cli, const dater::AuditOptions& options) {
+  std::string error;
+  dater::MultiAuditReport report;
+  if (!dater::audit_multi(cli.dat_dir, cli.folder, options, report, error)) {
+    std::cerr << "Error: " << error << "\n";
+    return 1;
+  }
+
+  if (!report.reports.empty() && !report.reports.front().disc_paths.empty()) {
+    std::cerr << "Note: " << report.reports.front().disc_paths.size()
+              << " disc image(s) detected; disc units are read-only and "
+                 "excluded from organize.\n\n";
+  }
+
+  bool renamed_any = false;
+  if (cli.rename) {
+    std::vector<std::string> log;
+    bool rename_ok = true;
+    std::string first_error;
+    for (size_t i = 0; i < report.reports.size(); ++i) {
+      std::string rename_error;
+      if (!dater::rename_misnamed(report.reports[i], cli.fix, log,
+                                  rename_error,
+                                  &report.routed_paths_by_dat[i])) {
+        rename_ok = false;
+        if (first_error.empty()) first_error = rename_error;
+      }
+    }
+    for (const auto& line : log) std::cerr << line << "\n";
+    if (!log.empty()) std::cerr << "\n";
+    if (!rename_ok) {
+      std::cerr << "Error: " << first_error << "\n";
+      return 1;
+    }
+    for (const auto& line : log) {
+      if (line.rfind("renamed:", 0) == 0) renamed_any = true;
+    }
+  }
+
+  if (cli.fix && renamed_any) {
+    dater::MultiAuditReport refreshed;
+    if (!dater::audit_multi(cli.dat_dir, cli.folder, options, refreshed,
+                            error)) {
+      std::cerr << "Error: " << error << "\n";
+      return 1;
+    }
+    report = std::move(refreshed);
+  }
+
+  bool organize_ok = true;
+  if (!cli.organize.empty()) {
+    dater::plan_multi_organize(report, cli.organize, cli.hardlink, cli.move);
+    if (cli.fix) {
+      std::vector<std::string> log;
+      std::string organize_error;
+      organize_ok =
+          dater::apply_multi_organize(report, true, log, organize_error);
+      for (const auto& line : log) std::cerr << line << "\n";
+      if (!organize_error.empty()) {
+        std::cerr << "Error: " << organize_error << "\n";
+      }
+      if (!log.empty() || !organize_error.empty()) std::cerr << "\n";
+    } else {
+      std::cerr << "Dry run: " << report.organize.planned
+                << " organize action(s), " << report.organize.planned_bytes
+                << " byte(s), " << report.organize.conflicts
+                << " conflict(s)\n\n";
+    }
+  }
+
+  if (cli.json) {
+    std::cout << dater::render_multi_json(report);
+  } else {
+    std::cout << dater::render_multi_text(report);
+  }
+  return organize_ok ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -152,8 +238,18 @@ int main(int argc, char** argv) {
     std::cout << "DaTer " << DATER_VERSION << "\n";
     return 0;
   }
-  if (cli.dat.empty() || cli.folder.empty()) {
-    std::cerr << "Error: --dat and --folder are required\n\n";
+  if (!cli.dat.empty() && !cli.dat_dir.empty()) {
+    std::cerr << "Error: --dat and --dat-dir are mutually exclusive\n\n";
+    print_usage(std::cerr);
+    return 2;
+  }
+  if (cli.dat.empty() && cli.dat_dir.empty()) {
+    std::cerr << "Error: --dat or --dat-dir is required\n\n";
+    print_usage(std::cerr);
+    return 2;
+  }
+  if (cli.folder.empty()) {
+    std::cerr << "Error: --folder is required\n\n";
     print_usage(std::cerr);
     return 2;
   }
@@ -173,6 +269,16 @@ int main(int argc, char** argv) {
   options.repack = cli.repack;
   options.recursive = cli.recursive;
   options.threads = cli.threads;
+
+  if (!cli.dat_dir.empty()) {
+    if (cli.dedup || cli.repack) {
+      std::cerr << "Error: --dedup and --repack are not supported with "
+                   "--dat-dir yet\n\n";
+      print_usage(std::cerr);
+      return 2;
+    }
+    return run_multi(cli, options);
+  }
 
   dater::AuditReport report;
   if (!dater::audit(cli.dat, cli.folder, options, report, error)) {

@@ -1,0 +1,23 @@
+clrmamepro (
+    name "Sega - Sega CD"
+    description "Sega - Sega CD"
+    version 1.0
+)
+
+game (
+    name "Beta"
+    description "Beta"
+    rom ( name "Beta.bin" size 12 crc 2b5f26d7 )
+)
+
+game (
+    name "Sega CD Shared"
+    description "Sega CD Shared"
+    rom ( name "Sega CD Shared.bin" size 4096 crc 73ae769a )
+)
+
+game (
+    name "Plain Shared B"
+    description "Plain Shared B"
+    rom ( name "Plain Shared B.bin" size 15 crc 5d7632e6 )
+)

@@ -113,7 +113,12 @@ const char* organize_status_name(OrganizeStatus status) {
 }
 
 OrganizePlan plan_organize(const AuditReport& report, const std::string& root,
-                           bool prefer_hardlink, bool allow_move) {
+                           bool prefer_hardlink, bool allow_move,
+                           const std::vector<std::string>* only_paths) {
+  std::unordered_set<std::string> allowed;
+  if (only_paths != nullptr) {
+    allowed.insert(only_paths->begin(), only_paths->end());
+  }
   OrganizePlan plan;
   plan.enabled = true;
   plan.root = root;
@@ -185,6 +190,10 @@ OrganizePlan plan_organize(const AuditReport& report, const std::string& root,
   for (const GameResult& result : report.games) {
     if (result.status != SetStatus::Correct &&
         result.status != SetStatus::Misnamed) {
+      continue;
+    }
+    if (only_paths != nullptr &&
+        allowed.find(result.matched_path) == allowed.end()) {
       continue;
     }
     const ContentUnit* unit = find_unit(report, result.matched_path);

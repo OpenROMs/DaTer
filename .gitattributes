@@ -5,3 +5,4 @@ tests/fixtures/discs/*.iso -text
 tests/fixtures/gamecube/*.iso -text
 tests/fixtures/chd/*.chd -text
 tests/fixtures/platform/*.bin -text
+tests/fixtures/multi/roms/*.bin -text
