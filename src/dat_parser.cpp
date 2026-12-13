@@ -420,19 +420,21 @@ bool parse_dat_file(const std::string& path, Dat& out, std::string& error) {
   if (!ok) return false;
   out.path = path;
   if (out.name.empty()) {
-    out.name = fs::path(from_utf8(path)).stem().string();
+    out.name = to_utf8(from_utf8(path).stem());
   }
   if (out.description.empty()) out.description = out.name;
   return true;
 }
 
 bool parse_logiqx_file(const std::string& path, Dat& out, std::string& error) {
-  return parse_logiqx_with(
+  const bool ok = parse_logiqx_with(
       [&path](const xml::StartHandler& on_start, const xml::EndHandler& on_end,
               const xml::TextHandler& on_text, std::string& scan_error) {
         return xml::scan_file(path, on_start, on_end, on_text, scan_error);
       },
       out, error);
+  if (ok) out.path = path;
+  return ok;
 }
 
 bool parse_logiqx_string(const std::string& xml, Dat& out, std::string& error) {
@@ -451,7 +453,9 @@ bool parse_clrmamepro_file(const std::string& path, Dat& out,
     error = "DAT file not found: " + path;
     return false;
   }
-  return parse_clrmamepro_stream(in, out, error);
+  const bool ok = parse_clrmamepro_stream(in, out, error);
+  if (ok) out.path = path;
+  return ok;
 }
 
 bool parse_clrmamepro_string(const std::string& text, Dat& out,
