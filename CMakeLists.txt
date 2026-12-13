@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dater VERSION 0.5.0 LANGUAGES C CXX)
+project(dater VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,7 @@ set(DATER_SOURCES
   src/zip_writer.cpp
   src/disc/gamecube.cpp
   src/disc/chd.cpp
+  src/disc/platform_sniff.cpp
   src/dat_parser.cpp
   src/dedup.cpp
   src/auditor.cpp
@@ -113,6 +114,7 @@ if(DATER_BUILD_TESTS)
     tests/test_zip_writer.cpp
     tests/test_gamecube.cpp
     tests/test_chd.cpp
+    tests/test_platform_sniff.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -188,4 +190,12 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_chd_json PROPERTIES
     PASS_REGULAR_EXPRESSION "\"status\"[ ]*:[ ]*\"matched\"")
+
+  add_test(NAME dater_cli_platform_hints_json
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample.dat
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/platform
+      --json)
+  set_tests_properties(dater_cli_platform_hints_json PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"platform\"[ ]*:[ ]*\"saturn\"")
 endif()

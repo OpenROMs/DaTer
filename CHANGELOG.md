@@ -4,6 +4,30 @@ All notable changes to DaTer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-13
+
+### Added
+
+- `src/disc/platform_sniff.{h,cpp}`: content-based platform hints for Sega
+  Saturn (both `SEGA SEGASATURN` at 0x10 and `SEGA SATURN ` at 0), Sega CD
+  (`SEGADISCSYSTEM` at 0x10 or `SEGA_CD` at 0), PC-Engine CD and Neo Geo CD.
+  Only the first 4096 bytes are read; no extension is required.
+- `AuditReport::platform_hints` and JSON `platform_hints[]` with stable IDs
+  (`saturn`, `sega_cd`, `pc_engine_cd`, `neo_geo_cd`) and display labels.
+  Hints are additive: `format_class.h` and all matching results are unchanged.
+- Synthetic platform fixtures and tests covering both Saturn variants, both
+  Sega CD variants, PC-Engine CD, Neo Geo CD, generic files, and regression
+  checks that GameCube/CHD reports remain unaffected.
+
+### Changed
+
+- The version is now 0.6.0.
+
+### Notes
+
+- DaTer still accepts one `--dat` per run. Platform hints are report-only
+  until multi-DAT loading and hint-driven DAT selection land.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

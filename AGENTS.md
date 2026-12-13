@@ -22,6 +22,7 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/zip_writer.{h,cpp}` | Canonical TorrentZip-style ZIP writer, entry verifier and experimental byte-identical comparison helper. Layout-only; do not claim reference TorrentZip byte identity. |
 | `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header/FST parser and fixed-size block hashing. No write path. |
 | `src/disc/chd.{h,cpp}` | Read-only CHD v4/v5 header parser and embedded SHA1 reader. No decompression, hunk extraction or write path. |
+| `src/disc/platform_sniff.{h,cpp}` | Read-only content signature hints for Saturn, Sega CD, PC-Engine CD and Neo Geo CD. Additive only. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom`/`Disk` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
 | `src/model.h` | Shared `Entry`/`Unit` scanning model. |
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` carries real read-only GameCube blocks. |
@@ -64,6 +65,7 @@ Acceptance smoke tests:
 ./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --json
 ./build/dater --dat tests/fixtures/gamecube.dat --folder tests/fixtures/gamecube --json
 ./build/dater --dat tests/fixtures/chd.dat --folder tests/fixtures/chd --json
+./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/platform --json
 ```
 
 The first configure fetches the Catch2 v2.13.10 single header via
@@ -127,6 +129,10 @@ The first configure fetches the Catch2 v2.13.10 single header via
   versions, wrong magic and truncated headers are reported per file in
   `AuditReport::chd` and JSON `discs.chd[]`; they must never crash or be
   silently skipped.
+- `src/disc/platform_sniff.cpp` reads at most 4096 bytes and reports
+  `platform_hints[]`. It is a hint layer only: never use it to override
+  `format_class.h` or to change matching results. DaTer currently accepts one
+  DAT per run; multi-DAT selection based on hints is a follow-up.
 - Other disc files are recorded in `AuditReport::disc_paths` and reported as
   unsupported. Never silently classify a disc as a cartridge.
 - Disc units (`is_disc()`) and CHD files are excluded from content groups,

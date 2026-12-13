@@ -9,6 +9,7 @@
 #include "dedup.h"
 #include "disc/chd.h"
 #include "disc/gamecube.h"
+#include "disc/platform_sniff.h"
 #include "model.h"
 
 namespace dater {
@@ -91,6 +92,7 @@ struct AuditReport {
   std::vector<std::string> disc_paths;  // all detected disc images
   std::vector<GameCubeInfo> gamecube;   // read-only GameCube metadata/report
   std::vector<ChdFileInfo> chd;         // read-only CHD header report
+  std::vector<PlatformHintInfo> platform_hints;  // additive content hints
   size_t correct = 0;
   size_t misnamed = 0;
   size_t bad = 0;

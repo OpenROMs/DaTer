@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "dater.h"
 #include "hash.h"
 #include "nlohmann/json.hpp"
+#include "disc/platform_sniff.h"
 #include "format_class.h"
 #include "zip.h"
 
@@ -656,6 +658,38 @@ std::vector<ChdFileInfo> inspect_chd_files(
   return out;
 }
 
+std::vector<PlatformHintInfo> collect_platform_hints(
+    const AuditReport& report) {
+  const fs::path root = from_utf8(report.folder);
+  std::unordered_set<std::string> seen;
+  std::vector<PlatformHintInfo> out;
+  auto add = [&](const std::string& relative, const fs::path& path) {
+    if (!seen.insert(relative).second) return;
+    const auto hint = sniff_platform(to_utf8(path));
+    if (hint) out.push_back({relative, *hint});
+  };
+
+  for (const ContentUnit& unit : report.units) {
+    if (unit.is_zip()) continue;
+    if (unit.is_dir_group()) {
+      for (const Entry& entry : unit.entries()) {
+        const std::string relative = unit.relative() + "/" + entry.name;
+        add(relative, from_utf8(unit.path()) / from_utf8(entry.name));
+      }
+    } else {
+      add(unit.relative(), from_utf8(unit.path()));
+    }
+  }
+  for (const std::string& relative : report.disc_paths) {
+    add(relative, root / from_utf8(relative));
+  }
+  std::sort(out.begin(), out.end(),
+            [](const PlatformHintInfo& a, const PlatformHintInfo& b) {
+              return a.path < b.path;
+            });
+  return out;
+}
+
 unsigned resolve_threads(unsigned requested) {
   if (requested > 0) return requested;
   const unsigned detected = std::thread::hardware_concurrency();
@@ -793,6 +827,7 @@ bool audit(const std::string& dat_path, const std::string& folder,
     report.gamecube.push_back(std::move(info));
   }
   report.chd = inspect_chd_files(report.disc_paths, root, report.dat);
+  report.platform_hints = collect_platform_hints(report);
   report.groups = build_groups(report.units, report.dat);
   compute_dedup(report, report.groups);
   return true;
@@ -883,6 +918,13 @@ std::string render_text(const AuditReport& report) {
         continue;
       }
       out << "  disc (not yet supported): " << path << "\n";
+    }
+  }
+  if (!report.platform_hints.empty()) {
+    out << "\nPlatform hints: " << report.platform_hints.size() << "\n";
+    for (const PlatformHintInfo& info : report.platform_hints) {
+      out << "  " << platform_hint_label(info.platform) << ": " << info.path
+          << "\n";
     }
   }
   if (!report.fix_result.actions.empty()) {
@@ -1036,6 +1078,14 @@ std::string render_json(const AuditReport& report) {
                    {"paths", report.disc_paths},
                    {"gamecube", std::move(gamecube)},
                    {"chd", std::move(chd)}};
+  json platform_hints = json::array();
+  for (const PlatformHintInfo& info : report.platform_hints) {
+    platform_hints.push_back(
+        {{"path", info.path},
+         {"platform", platform_hint_name(info.platform)},
+         {"label", platform_hint_label(info.platform)}});
+  }
+  root["platform_hints"] = std::move(platform_hints);
   json plan = json::array();
   for (const auto& action : report.fix_result.actions) {
     json item = {{"op", fix_op_name(action.op)},

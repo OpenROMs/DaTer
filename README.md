@@ -16,7 +16,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 
 - **License:** GPL-3.0-only
 - **Language:** C++17
-- **Version:** 0.5.0
+- **Version:** 0.6.0
 
 ## Features
 
@@ -52,6 +52,10 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
   `<disk>` DAT entries using the SHA1 embedded in the CHD v4/v5 header. No
   chdman, no decompression and no hunk extraction; unsupported versions are
   reported per file instead of being silently skipped.
+- **Content-based platform hints.** Saturn, Sega CD, PC-Engine CD and Neo Geo
+  CD signatures are detected from the first 4 KiB of a file, independent of
+  extension. Hints are additive and do not change today's cartridge/disc
+  classification or matching results.
 - **Disc-aware content foundation.** `ContentUnit` keeps the existing
   whole-file cartridge path and adds a `BlockedUnit` data model for future
   disc images. Disc containers (`.iso`, `.rvz`, `.wbfs`, `.cso`, `.gcz` and
@@ -164,7 +168,7 @@ CHD files are reported separately under `discs.chd[]`:
 ```json
 {
   "tool": "dater",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "dat": {
     "path": "tests/fixtures/sample.dat",
     "name": "Sample DAT",
@@ -224,6 +228,7 @@ CHD files are reported separately under `discs.chd[]`:
     "gamecube": [],
     "chd": []
   },
+  "platform_hints": [],
   "plan": [],
   "fix": {
     "planned": 0,
@@ -248,6 +253,7 @@ CHD files are reported separately under `discs.chd[]`:
 | `src/zip_writer.{h,cpp}` | Canonical TorrentZip-style ZIP writer, entry verifier and experimental byte-identical comparison helper. |
 | `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header, FST listing and fixed-size block hashing. |
 | `src/disc/chd.{h,cpp}` | Read-only CHD v4/v5 header parser and embedded SHA1 reader. No decompression, hunk extraction or write path. |
+| `src/disc/platform_sniff.{h,cpp}` | Read-only content sniff for Saturn, Sega CD, PC-Engine CD and Neo Geo CD signatures. Additive hints only. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat` / `Game` / `Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing. |
 | `src/model.h` | Shared `Entry` / `Unit` scanning model. |
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` now carries real GameCube blocks. |
@@ -293,6 +299,11 @@ CHD files are reported separately under `discs.chd[]`:
   matched to DAT `<disk>` SHA1 values without decompression. Other disc
   containers are listed as unsupported. Disc units and CHD files are excluded
   from dedup, fix, repack and rename actions.
+- **Platform hints.** `src/disc/platform_sniff.cpp` probes the first 4 KiB for
+  known Saturn/Sega CD/PC-Engine CD/Neo Geo CD signatures and reports them in
+  `platform_hints[]`. This is a hint layer, not a classifier; no matching
+  decision changes. Multi-DAT selection based on these hints is a follow-up
+  because DaTer currently loads one DAT per run.
 - **Canonical ZIP caveat.** The writer is layout-only. Byte identity with a
   reference TorrentZip archive also depends on the exact deflate stream; miniz
   is not guaranteed to match zlib 1.1.3/1.2.x at level 9. Use
@@ -341,6 +352,9 @@ The suite covers:
 - Synthetic CHD v4/v5 headers, wrong-magic and truncated-input rejection,
   unsupported-version reporting, ClrMamePro `disk` parsing, and end-to-end
   `discs.chd[]` matching against a DAT `<disk>` SHA1.
+- Platform-signature sniffing for both Saturn variants, both Sega CD variants,
+  PC-Engine CD, Neo Geo CD, generic files with no hint, and regression checks
+  that GameCube/CHD classification and reports are unchanged.
 
 ## Roadmap
 
@@ -351,6 +365,9 @@ Not in 0.5.0, deliberately:
   metadata and CHD header reporting are read-only; Wii and other disc formats
   are not implemented.
 - CHD decompression, hunk/track extraction, or chdman/nintool invocation.
+- Multi-DAT loading and platform-hint-driven DAT selection. DaTer currently
+  accepts one `--dat` per run; hints are report-only until multi-DAT support
+  lands.
 - Feeding disc blocks into dedup, fix or repack actions.
 - FUSE/VFS mounting or on-the-fly disc views.
 - Exact TorrentZip byte-identical output. DaTer writes a canonical layout but
