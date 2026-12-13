@@ -1,10 +1,14 @@
 # DaTer
 
-DaTer is a modern, cross-platform ROM auditor and organizer. It reads DAT
-files (Logiqx XML or legacy ClrMamePro text), scans a folder of ROMs and ZIP
-archives, and tells you which sets are correct, misnamed, corrupt, or missing —
-without the Windows-only baggage of clrmamepro or the .NET runtime that
-RomVault requires.
+**DaTer — Save $$$ on ROM storage.**
+
+## Why DaTer
+
+DaTer verifies and organizes ROM/DAT collections the way clrmamepro and
+RomVault do, but as a single native C++17 binary with zero .NET, Mono or Wine
+runtime dependency. Auditing is multi-threaded, DATs and ZIPs are read with
+streaming, hand-rolled code, and the roadmap points toward content-addressable
+deduplication that cuts real storage costs on large collections.
 
 DaTer is part of the [OpenROM](https://github.com/M5Devs/OpenROM) family and
 follows the same philosophy: a small, self-contained C++17 core with no
