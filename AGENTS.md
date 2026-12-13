@@ -98,6 +98,8 @@ The first configure fetches the Catch2 v2.13.10 single header via
   agree. Do not use wildcard equality as an `unordered_map` key.
 - DAT entries join the same groups after files. Try normal tuples first, then
   alternate payload tuples for headered formats.
+- `fixable` is true only for missing or bad games whose content exists
+  elsewhere. Misnamed games are renamed, not content-fixable.
 - Alternate-header detection is fixed to the researched offsets: NES/FDS 16,
   Lynx 64, SNES 512, A7800 128, PCE 512, PSID 118/124, SPC 256.
 - Dedup reporting is additive. The four `SetStatus` values and existing JSON
