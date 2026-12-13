@@ -23,6 +23,7 @@
 #include "dater.h"
 #include "hash.h"
 #include "nlohmann/json.hpp"
+#include "safe_name.h"
 #include "disc/platform_sniff.h"
 #include "format_class.h"
 #include "zip.h"
@@ -223,14 +224,6 @@ bool unit_name_matches(const ContentUnit& unit, const Game& game) {
     return names_equal(base_name(entries[0].name), base_name(game.roms[0].name));
   }
   return false;
-}
-
-std::string safe_filename(std::string name) {
-  for (char& c : name) {
-    if (c == '/' || c == '\\') c = '_';
-  }
-  if (name == "." || name == "..") name.insert(name.begin(), '_');
-  return name;
 }
 
 std::string suggested_target(const ContentUnit& unit, const Game& game) {
@@ -927,6 +920,19 @@ std::string render_text(const AuditReport& report) {
           << "\n";
     }
   }
+  if (report.organize.enabled) {
+    out << "\nOrganize plan: " << report.organize.planned << " planned, "
+        << report.organize.already_organized << " already organized, "
+        << report.organize.conflicts << " conflict(s), "
+        << report.organize.missing_sources << " missing source(s), "
+        << report.organize.planned_bytes << " byte(s)\n";
+    for (const OrganizeAction& action : report.organize.actions) {
+      out << "  [" << organize_status_name(action.status) << "] "
+          << action.game << ": " << action.source << " -> " << action.target;
+      if (!action.error.empty()) out << " (" << action.error << ")";
+      out << "\n";
+    }
+  }
   if (!report.fix_result.actions.empty()) {
     out << "\nFix plan: " << report.fix_result.planned << " action(s), "
         << report.fix_result.planned_reclaimed_bytes << " bytes planned";
@@ -1086,6 +1092,30 @@ std::string render_json(const AuditReport& report) {
          {"label", platform_hint_label(info.platform)}});
   }
   root["platform_hints"] = std::move(platform_hints);
+  json organize_actions = json::array();
+  for (const OrganizeAction& action : report.organize.actions) {
+    organize_actions.push_back(
+        {{"game", action.game},
+         {"source", action.source},
+         {"target", action.target},
+         {"op", fix_op_name(action.op)},
+         {"status", organize_status_name(action.status)},
+         {"bytes", action.bytes},
+         {"strategy", action.strategy},
+         {"error", action.error.empty() ? json(nullptr) : json(action.error)}});
+  }
+  root["organize"] = {{"enabled", report.organize.enabled},
+                      {"root", report.organize.root},
+                      {"system", report.organize.system},
+                      {"planned", report.organize.planned},
+                      {"already_organized", report.organize.already_organized},
+                      {"conflicts", report.organize.conflicts},
+                      {"missing_sources", report.organize.missing_sources},
+                      {"applied", report.organize.applied},
+                      {"failed", report.organize.failed},
+                      {"planned_bytes", report.organize.planned_bytes},
+                      {"applied_bytes", report.organize.applied_bytes},
+                      {"actions", std::move(organize_actions)}};
   json plan = json::array();
   for (const auto& action : report.fix_result.actions) {
     json item = {{"op", fix_op_name(action.op)},

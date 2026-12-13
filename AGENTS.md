@@ -23,6 +23,8 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header/FST parser and fixed-size block hashing. No write path. |
 | `src/disc/chd.{h,cpp}` | Read-only CHD v4/v5 header parser and embedded SHA1 reader. No decompression, hunk extraction or write path. |
 | `src/disc/platform_sniff.{h,cpp}` | Read-only content signature hints for Saturn, Sega CD, PC-Engine CD and Neo Geo CD. Additive only. |
+| `src/organizer.{h,cpp}` | DAT-driven layout planner and verified copy/hardlink/move application. |
+| `src/safe_name.h` | Shared `safe_filename()` used by `--rename` and `--organize`. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom`/`Disk` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
 | `src/model.h` | Shared `Entry`/`Unit` scanning model. |
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` carries real read-only GameCube blocks. |
@@ -66,6 +68,7 @@ Acceptance smoke tests:
 ./build/dater --dat tests/fixtures/gamecube.dat --folder tests/fixtures/gamecube --json
 ./build/dater --dat tests/fixtures/chd.dat --folder tests/fixtures/chd --json
 ./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/platform --json
+./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --organize /tmp/dater-sorted --json
 ```
 
 The first configure fetches the Catch2 v2.13.10 single header via
@@ -154,7 +157,17 @@ The first configure fetches the Catch2 v2.13.10 single header via
 - Alternate-header detection is fixed to the researched offsets: NES/FDS 16,
   Lynx 64, SNES 512, A7800 128, PCE 512, PSID 118/124, SPC 256.
 - Dedup reporting is additive. The four `SetStatus` values and existing JSON
-  fields must not change; `fixable`, `dedup`, `plan` and `fix` are new fields.
+  fields must not change; `fixable`, `dedup`, `organize`, `plan` and `fix` are new fields.
+
+### Organize safety
+
+- `src/organizer.cpp` plans only `Correct`/`Misnamed` cartridge sets.
+  `--organize` is dry-run by default; `--fix` is required to apply.
+- Reuse `safe_filename()` and `apply_fixes()`; do not add another sanitizer or
+  copy/move implementation.
+- Different-content destinations are conflicts and are never overwritten.
+  Identical destinations are `already_organized` no-ops.
+- Disc units and CHD files are excluded from organize.
 
 ### Fix safety
 
@@ -170,8 +183,8 @@ The first configure fetches the Catch2 v2.13.10 single header via
   and verify every entry against the expected size/CRC/SHA1, and only then
   replace the target. On mismatch, remove the temporary archive and leave the
   old target and every source untouched. Report the failure for that game only.
-- Disc units are never sources or targets for copy/move/repack/rename actions
-  in the current phase.
+- Disc units are never sources or targets for copy/move/repack/rename/organize
+  actions in the current phase.
 
 ### Matching and statuses
 

@@ -11,6 +11,7 @@
 #include "disc/gamecube.h"
 #include "disc/platform_sniff.h"
 #include "model.h"
+#include "organizer.h"
 
 namespace dater {
 
@@ -104,6 +105,7 @@ struct AuditReport {
   std::vector<std::vector<int>> rom_groups;
   DedupStats dedup;
   FixResult fix_result;
+  OrganizePlan organize;
 
   size_t total() const { return games.size(); }
 };

@@ -22,6 +22,7 @@ struct CliOptions {
   bool hardlink = false;
   bool move = false;
   bool repack = false;
+  std::string organize;
   bool recursive = true;
   bool help = false;
   bool version = false;
@@ -45,7 +46,8 @@ void print_usage(std::ostream& out) {
       << "  --hardlink         Prefer hardlinks when applying dedup fixes\n"
       << "  --move             Allow moving a source instead of copying it\n"
       << "  --repack           Rebuild fixable sets from ZIP entries (requires --fix)\n"
-      << "  --fix              Apply renames and, with --dedup, the dedup plan\n"
+      << "  --organize <root>  Plan a DAT-driven layout under root (dry-run unless --fix)\n"
+      << "  --fix              Apply renames, dedup/organize plans, and repack\n"
       << "  -h, --help         Show this help\n"
       << "  -V, --version      Show the version\n\n"
       << "Statuses: CORRECT, MISNAMED (checksums match, name differs),\n"
@@ -95,6 +97,10 @@ bool parse_args(int argc, char** argv, CliOptions& options, std::string& error) 
       options.move = true;
     } else if (arg == "--repack") {
       options.repack = true;
+    } else if (arg == "--organize") {
+      if (!need_value(i, arg, options.organize)) return false;
+    } else if (arg.rfind("--organize=", 0) == 0) {
+      options.organize = arg.substr(11);
     } else if (arg == "--fix") {
       options.fix = true;
       options.rename = true;
@@ -252,10 +258,40 @@ int main(int argc, char** argv) {
     }
   }
 
+  bool organize_ok = true;
+  if (!cli.organize.empty()) {
+    dater::AuditReport organize_base;
+    const dater::AuditReport* base = &report;
+    if (cli.fix) {
+      if (!dater::audit(cli.dat, cli.folder, options, organize_base, error)) {
+        std::cerr << "Error: " << error << "\n";
+        return 1;
+      }
+      base = &organize_base;
+    }
+    dater::OrganizePlan plan = dater::plan_organize(
+        *base, cli.organize, cli.hardlink, cli.move);
+    if (cli.fix) {
+      std::vector<std::string> log;
+      std::string organize_error;
+      organize_ok = dater::apply_organize(plan, true, log, organize_error);
+      for (const auto& line : log) std::cerr << line << "\n";
+      if (!organize_error.empty()) {
+        std::cerr << "Error: " << organize_error << "\n";
+      }
+      if (!log.empty() || !organize_error.empty()) std::cerr << "\n";
+    } else {
+      std::cerr << "Dry run: " << plan.planned << " organize action(s), "
+                << plan.planned_bytes << " byte(s), " << plan.conflicts
+                << " conflict(s)\n\n";
+    }
+    report.organize = std::move(plan);
+  }
+
   if (cli.json) {
     std::cout << dater::render_json(report);
   } else {
     std::cout << dater::render_text(report);
   }
-  return fix_ok ? 0 : 1;
+  return (fix_ok && organize_ok) ? 0 : 1;
 }

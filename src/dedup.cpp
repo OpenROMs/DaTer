@@ -970,6 +970,12 @@ bool apply_fixes(FixResult& result, bool apply, std::vector<std::string>& log,
         continue;
       }
       if (file_exists(action.target)) {
+        if (!action.replace) {
+          std::string ignored;
+          remove_file(temp_path, ignored);
+          fail(action, "target already exists: " + action.target);
+          continue;
+        }
         std::string remove_error;
         if (!remove_file(target, remove_error)) {
           std::string ignored;

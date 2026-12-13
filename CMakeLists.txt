@@ -20,6 +20,7 @@ set(DATER_SOURCES
   src/dat_parser.cpp
   src/dedup.cpp
   src/auditor.cpp
+  src/organizer.cpp
   src/c_api.cpp
 )
 
@@ -115,6 +116,7 @@ if(DATER_BUILD_TESTS)
     tests/test_gamecube.cpp
     tests/test_chd.cpp
     tests/test_platform_sniff.cpp
+    tests/test_organizer.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -198,4 +200,13 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_platform_hints_json PROPERTIES
     PASS_REGULAR_EXPRESSION "\"platform\"[ ]*:[ ]*\"saturn\"")
+
+  add_test(NAME dater_cli_organize_json
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample.dat
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/roms
+      --organize ${CMAKE_CURRENT_BINARY_DIR}/organize-plan
+      --json)
+  set_tests_properties(dater_cli_organize_json PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"organize\"[ ]*:")
 endif()

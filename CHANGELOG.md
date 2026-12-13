@@ -18,10 +18,26 @@ All notable changes to DaTer are documented here. The format follows
 - Synthetic platform fixtures and tests covering both Saturn variants, both
   Sega CD variants, PC-Engine CD, Neo Geo CD, generic files, and regression
   checks that GameCube/CHD reports remain unaffected.
+- `src/organizer.{h,cpp}` and `--organize <root>`: a DAT-driven physical
+  layout for `Correct`/`Misnamed` cartridge sets. Single files go to
+  `<root>/<DAT name>/<canonical game name><ext>`, ZIPs to the same path with
+  `.zip`, and directory sets to
+  `<root>/<DAT name>/<canonical game name>/<entry>`.
+- JSON `organize` section with per-game source, destination, operation,
+  status, bytes and conflicts. Statuses are `planned`, `already_organized`,
+  `conflict`, `missing_source`, `applied` and `failed`.
+- Shared `src/safe_name.h` so `--rename` and `--organize` use the exact same
+  sanitizer.
+- Organizer tests for canonical paths, sanitizer reuse, multi-file directory
+  sets, dry-run vs. real copy, move success, different/identical destination
+  conflicts, and forced-corruption move rollback.
 
 ### Changed
 
 - The version is now 0.6.0.
+- `--fix` now applies the organizer plan when `--organize` is present.
+- Move actions respect `replace=false`: a destination that appears after
+  planning is never overwritten.
 
 ### Notes
 

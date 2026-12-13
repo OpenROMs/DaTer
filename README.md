@@ -37,6 +37,11 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 - **Safe dedup fixes.** A copy/hardlink/move planner previews by default and
   only applies with `--fix`; destinations are re-hashed before any source is
   removed.
+- **DAT-driven organize/sort.** `--organize <root>` plans a
+  `<root>/<DAT name>/<canonical game name>.<ext>` layout for verified matches.
+  It is dry-run by default and reuses the same copy/hardlink/move safety model
+  as dedup: verify the destination before removing any source, never overwrite
+  different content, and treat identical destinations as already organized.
 - **ZIP repacking.** `--repack` rebuilds a bad or missing set from entries
   scattered across other ZIPs. The new archive is re-read and verified against
   the DAT before the old archive is replaced; any mismatch removes the partial
@@ -114,6 +119,13 @@ root.
 
 # Rebuild fixable sets from ZIP entries, verifying the new archive first
 ./build/dater --dat no-intro.xml --folder /roms --dedup --fix --repack
+
+# Preview a DAT-driven layout, then apply it with verified copies
+./build/dater --dat no-intro.xml --folder /roms --organize /sorted
+./build/dater --dat no-intro.xml --folder /roms --organize /sorted --fix
+
+# Move instead of copy; the source is removed only after destination verification
+./build/dater --dat no-intro.xml --folder /roms --organize /sorted --move --fix
 ```
 
 ### Options
@@ -132,7 +144,8 @@ root.
 | `--hardlink` | Prefer hardlinks when applying dedup fixes (same filesystem only) |
 | `--move` | Allow moving a source instead of copying it |
 | `--repack` | Rebuild fixable sets as canonical ZIPs (requires `--fix`; implies `--dedup`) |
-| `--fix` | Apply renames and, with `--dedup`, the dedup plan |
+| `--organize <root>` | Plan a DAT-driven layout under `root`; dry-run unless `--fix` is also given |
+| `--fix` | Apply renames and the dedup/organize plans |
 | `-h`, `--help` | Show help |
 | `-V`, `--version` | Show the version |
 
@@ -229,6 +242,31 @@ CHD files are reported separately under `discs.chd[]`:
     "chd": []
   },
   "platform_hints": [],
+  "organize": {
+    "enabled": true,
+    "root": "/sorted",
+    "system": "Sample DAT",
+    "planned": 3,
+    "already_organized": 0,
+    "conflicts": 0,
+    "missing_sources": 0,
+    "applied": 0,
+    "failed": 0,
+    "planned_bytes": 284,
+    "applied_bytes": 0,
+    "actions": [
+      {
+        "game": "Game A",
+        "source": "tests/fixtures/roms/Game A.bin",
+        "target": "/sorted/Sample DAT/Game A.bin",
+        "op": "copy",
+        "status": "planned",
+        "bytes": 20,
+        "strategy": "organize-copy",
+        "error": null
+      }
+    ]
+  },
   "plan": [],
   "fix": {
     "planned": 0,
@@ -259,6 +297,8 @@ CHD files are reported separately under `discs.chd[]`:
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` now carries real GameCube blocks. |
 | `src/format_class.h` | Cartridge-vs-disc classifier (extensions plus optional header signatures). |
 | `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move/repack planner. |
+| `src/organizer.{h,cpp}` | DAT-driven layout planning and verified copy/hardlink/move application. |
+| `src/safe_name.h` | The shared `safe_filename()` used by `--rename` and `--organize`. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation over the auditor. |
 | `src/cli.cpp` | `dater` command-line front end. |
@@ -298,7 +338,7 @@ CHD files are reported separately under `discs.chd[]`:
   and reported read-only with FST and block summaries. CHD v4/v5 headers are
   matched to DAT `<disk>` SHA1 values without decompression. Other disc
   containers are listed as unsupported. Disc units and CHD files are excluded
-  from dedup, fix, repack and rename actions.
+  from dedup, fix, repack, rename and organize actions.
 - **Platform hints.** `src/disc/platform_sniff.cpp` probes the first 4 KiB for
   known Saturn/Sega CD/PC-Engine CD/Neo Geo CD signatures and reports them in
   `platform_hints[]`. This is a hint layer, not a classifier; no matching
@@ -308,6 +348,15 @@ CHD files are reported separately under `discs.chd[]`:
   reference TorrentZip archive also depends on the exact deflate stream; miniz
   is not guaranteed to match zlib 1.1.3/1.2.x at level 9. Use
   `zip_is_byte_identical_to_reference()` only as an experimental pair check.
+- **Organize layout.** `src/organizer.cpp` considers `Correct` and `Misnamed`
+  games only. A single-file set goes to
+  `<root>/<DAT name>/<canonical game name><source extension>`; a ZIP set goes
+  to `<root>/<DAT name>/<canonical game name>.zip`; a directory set goes to
+  `<root>/<DAT name>/<canonical game name>/<DAT entry basename>`. The DAT
+  `<name>` (or the DAT filename stem when absent) is sanitized with the same
+  `safe_filename()` used by `--rename`. Disc units and CHD files are excluded.
+  A destination with different content is a reported conflict and is never
+  overwritten; an identical destination is `already_organized` and is a no-op.
 - **Fix safety.** Dedup actions are planned first. `--fix` is required to apply
   them. A destination is re-hashed before a source is removed; hardlinks are
   used only on the same filesystem, with automatic copy fallback. A failed
@@ -337,6 +386,9 @@ The suite covers:
 - Header detection for all supported console formats, payload hashing, content
   grouping, CRC-collision splitting, incomplete tuples, alternate-header
   matching for loose files and ZIP entries, and fixable-game reporting.
+- Organizer path planning, sanitizer reuse, multi-file directory sets, dry-run
+  vs. real copy, move success, different/identical destination conflicts, and
+  a forced-corruption move rollback that leaves the source untouched.
 - End-to-end dedup planning and application across parent/clone sets, with
   hardlink replacement, redundant-file deletion, re-hashing of survivors, and
   failure tests proving that unverified moves/deletes leave sources untouched.
@@ -369,6 +421,8 @@ Not in 0.5.0, deliberately:
   accepts one `--dat` per run; hints are report-only until multi-DAT support
   lands.
 - Feeding disc blocks into dedup, fix or repack actions.
+- Frontend-specific organizer templates (Batocera/RetroDECK/ES-DE layouts).
+  The current organizer intentionally implements one simple DAT-driven layout.
 - FUSE/VFS mounting or on-the-fly disc views.
 - Exact TorrentZip byte-identical output. DaTer writes a canonical layout but
   does not claim reference-zlib deflate identity.
