@@ -1,0 +1,36 @@
+clrmamepro (
+    name "Sample CMP DAT"
+    description "DaTer fixture DAT in ClrMamePro format"
+    version 1.0
+)
+
+game (
+    name "Game A"
+    description "Game A"
+    rom ( name "Game A.bin" size 20 crc cb46e51e md5 37500bbb5dd1940277210c01849197d6 sha1 1abca87a754f6adf466f6a82d148f74f9a2cf6ae )
+)
+
+game (
+    name "Game B"
+    description "Game B"
+    rom ( name "Game B.bin" size 20 crc e06bb6dd md5 d21c84d7a7ddcb974434ef70b563c411 sha1 45e189245182dd7f9916f59fd13d3b9c77920344 )
+)
+
+game (
+    name "Game D"
+    description "Game D"
+    rom ( name "Game D.bin" size 20 crc b631115b md5 5995dc63005ad3aa8ea198c33219f9d6 sha1 16356b6d87af1af0ad9788a31e1ec846f7067a9f )
+)
+
+game (
+    name "Game E"
+    description "Game E"
+    rom ( name "Game E.bin" size 20 crc af2a201a md5 1fe769805df54cdd0993fac68b93973e sha1 bacbe21bef3d2a44f484797bd0df69a8481b4ad5 )
+)
+
+game (
+    name "Game C"
+    description "Game C"
+    rom ( name "c1.bin" size 21 crc f7254643 md5 0907a59116b52aaf98478a08d652a399 sha1 61488ef30e54536bb4b79e2e51333a1eacacd81d )
+    rom ( name "c2.bin" size 21 crc dc081580 md5 7e908daf1f7abedaaa50662f5078d666 sha1 a015cf4435a90fd0e4a9599bdd9f5eeb1f805498 )
+)
