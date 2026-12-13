@@ -38,9 +38,9 @@ std::string safe_name(std::string name) {
   return name;
 }
 
-const Unit* find_unit(const AuditReport& report, const std::string& path) {
-  for (const Unit& unit : report.units) {
-    if (unit.path == path) return &unit;
+const ContentUnit* find_unit(const AuditReport& report, const std::string& path) {
+  for (const ContentUnit& unit : report.units) {
+    if (unit.path() == path) return &unit;
   }
   return nullptr;
 }
@@ -332,7 +332,7 @@ struct GroupIndex {
 
 }  // namespace
 
-std::vector<ContentGroup> build_groups(const std::vector<Unit>& units,
+std::vector<ContentGroup> build_groups(const std::vector<ContentUnit>& units,
                                        const Dat& dat) {
   std::vector<ContentGroup> groups;
   GroupIndex index;
@@ -358,10 +358,11 @@ std::vector<ContentGroup> build_groups(const std::vector<Unit>& units,
   };
 
   for (size_t unit_index = 0; unit_index < units.size(); ++unit_index) {
-    const Unit& unit = units[unit_index];
-    if (!unit.error.empty()) continue;
-    for (size_t entry_index = 0; entry_index < unit.entries.size(); ++entry_index) {
-      const Entry& entry = unit.entries[entry_index];
+    const ContentUnit& unit = units[unit_index];
+    if (!unit.error().empty()) continue;
+    const auto& entries = unit.entries();
+    for (size_t entry_index = 0; entry_index < entries.size(); ++entry_index) {
+      const Entry& entry = entries[entry_index];
       const ContentKey key = key_from_entry(entry);
       if (key.empty()) continue;
       const size_t group_index = find_or_create(key);
@@ -452,7 +453,8 @@ void compute_dedup(AuditReport& report,
       size_t loose = 0;
       size_t packed = 0;
       for (const EntryRef& ref : group.entries) {
-        if (ref.unit < report.units.size() && report.units[ref.unit].is_zip) {
+        if (ref.unit < report.units.size() &&
+            report.units[ref.unit].is_zip()) {
           ++packed;
         } else {
           ++loose;
@@ -493,20 +495,21 @@ void compute_dedup(AuditReport& report,
   }
 }
 
-bool entry_path(const std::vector<Unit>& units, const EntryRef& ref,
+bool entry_path(const std::vector<ContentUnit>& units, const EntryRef& ref,
                 std::string& path, bool& in_zip) {
   if (ref.unit >= units.size()) return false;
-  const Unit& unit = units[ref.unit];
-  if (ref.entry >= unit.entries.size()) return false;
-  in_zip = unit.is_zip;
-  if (unit.is_zip) {
-    path = unit.path;
+  const ContentUnit& unit = units[ref.unit];
+  const auto& entries = unit.entries();
+  if (ref.entry >= entries.size()) return false;
+  in_zip = unit.is_zip();
+  if (unit.is_zip()) {
+    path = unit.path();
     return true;
   }
-  if (unit.is_dir_group) {
-    path = to_utf8(from_utf8(unit.path) / from_utf8(unit.entries[ref.entry].name));
+  if (unit.is_dir_group()) {
+    path = to_utf8(from_utf8(unit.path()) / from_utf8(entries[ref.entry].name));
   } else {
-    path = unit.path;
+    path = unit.path();
   }
   return true;
 }
@@ -526,22 +529,22 @@ FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
     const GameResult& game_result = report.games[game_index];
     const Game& game = game_result.game;
     targets[game_index].resize(game.roms.size());
-    const Unit* matched_unit = nullptr;
+    const ContentUnit* matched_unit = nullptr;
     if (game_result.status == SetStatus::Bad) {
       matched_unit = find_unit(report, game_result.matched_path);
     }
     for (size_t rom_index = 0; rom_index < game.roms.size(); ++rom_index) {
-      if (matched_unit != nullptr && matched_unit->is_zip) {
+      if (matched_unit != nullptr && matched_unit->is_zip()) {
         repack_blocked[game_index] = true;
         targets[game_index][rom_index] = target_for(report, game, rom_index);
-      } else if (matched_unit != nullptr && matched_unit->is_dir_group) {
+      } else if (matched_unit != nullptr && matched_unit->is_dir_group()) {
         std::string name = base_name(game_result.roms[rom_index].actual_name);
         if (name.empty()) name = base_name(game.roms[rom_index].name);
         targets[game_index][rom_index] =
-            to_utf8(from_utf8(matched_unit->path) /
+            to_utf8(from_utf8(matched_unit->path()) /
                     from_utf8(safe_name(name)));
       } else if (matched_unit != nullptr) {
-        targets[game_index][rom_index] = matched_unit->path;
+        targets[game_index][rom_index] = matched_unit->path();
       } else {
         targets[game_index][rom_index] = target_for(report, game, rom_index);
       }
@@ -552,15 +555,15 @@ FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
       for (size_t rom_index = 0; rom_index < game_result.roms.size(); ++rom_index) {
         const RomMatch& match = game_result.roms[rom_index];
         if (!match.found) continue;
-        for (const Unit& unit : report.units) {
-          if (unit.path != game_result.matched_path) continue;
-          if (unit.is_zip) {
-            protected_paths.insert(unit.path);
-          } else if (unit.is_dir_group) {
+        for (const ContentUnit& unit : report.units) {
+          if (unit.path() != game_result.matched_path) continue;
+          if (unit.is_zip()) {
+            protected_paths.insert(unit.path());
+          } else if (unit.is_dir_group()) {
             protected_paths.insert(
-                to_utf8(from_utf8(unit.path) / from_utf8(match.actual_name)));
+                to_utf8(from_utf8(unit.path()) / from_utf8(match.actual_name)));
           } else {
-            protected_paths.insert(unit.path);
+            protected_paths.insert(unit.path());
           }
           break;
         }

@@ -1,3 +1,4 @@
 # Fixture ROMs are byte-exact test vectors. Never apply EOL conversion.
 tests/fixtures/roms/*.bin -text
 tests/fixtures/roms/*.zip -text
+tests/fixtures/discs/*.iso -text

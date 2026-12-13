@@ -162,6 +162,15 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  if (!report.disc_paths.empty()) {
+    std::cerr << "Note: " << report.disc_paths.size()
+              << " disc image(s) detected but not yet supported:\n";
+    for (const auto& path : report.disc_paths) {
+      std::cerr << "  " << path << "\n";
+    }
+    std::cerr << "\n";
+  }
+
   bool renamed_any = false;
   if (cli.rename) {
     std::vector<std::string> log;

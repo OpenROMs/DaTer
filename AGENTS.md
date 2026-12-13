@@ -21,6 +21,8 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streamed entry hashing, backed by vendored miniz. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
 | `src/model.h` | Shared `Entry`/`Unit` scanning model. |
+| `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` is the future disc-block data model. |
+| `src/format_class.h` | Cartridge-vs-disc classifier (disc extensions plus optional header signatures). |
 | `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move planner. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum index, thread pool, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation (`dater_version`, `dater_audit_json`, …). |
@@ -89,6 +91,25 @@ The first configure fetches the Catch2 v2.13.10 single header via
   `tests/test_hash.cpp`. Keep incremental and one-shot results identical.
 - CRC values from DATs are normalised to lowercase 8-hex strings; MD5/SHA1 to
   32/40 lowercase hex characters. Invalid checksums are dropped, not guessed.
+
+### ContentUnit foundation
+
+- `src/content_unit.h` is the boundary for content kinds. `WholeFileUnit`
+  delegates to the existing `Unit`; `BlockedUnit` is data-only until a disc
+  reader exists. Do not add block splitting or disc parsing in Phase 3.
+- `AuditReport::units` is `std::vector<ContentUnit>`. New code must use
+  `path()`, `relative()`, `set_name()`, `error()`, `is_zip()`,
+  `is_dir_group()` and `entries()`, not raw `Unit` fields. `as_whole_file()`
+  and `as_blocked()` are for typed access only.
+- `src/format_class.h` recognizes disc containers by extension: `.iso`,
+  `.rvz`, `.wbfs`, `.cso`, `.gcz`, `.nkit`, `.nkit.iso`, `.nkit.gcz`.
+  Everything else defaults to `Cartridge`.
+- Disc files are skipped by the scanner and recorded in
+  `AuditReport::disc_paths`. Text output and JSON (`discs { detected,
+  supported, paths }`) must say they are detected but not yet supported. Never
+  silently classify a disc as a cartridge.
+- Keep the C ABI stable. The `ContentUnit` change is a C++ library API change,
+  not a C ABI change.
 
 ### Content groups and dedup
 

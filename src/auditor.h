@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "content_unit.h"
 #include "dat_parser.h"
 #include "dedup.h"
 #include "model.h"
@@ -54,12 +55,13 @@ struct AuditReport {
   unsigned threads_used = 1;
   std::vector<GameResult> games;
   std::vector<std::string> unknown_paths;
+  std::vector<std::string> disc_paths;  // detected disc images, not yet supported
   size_t correct = 0;
   size_t misnamed = 0;
   size_t bad = 0;
   size_t missing = 0;
 
-  std::vector<Unit> units;
+  std::vector<ContentUnit> units;
   std::vector<ContentGroup> groups;
   // groups[rom_groups[game][rom]], or -1 when the ROM has no content group.
   std::vector<std::vector<int>> rom_groups;

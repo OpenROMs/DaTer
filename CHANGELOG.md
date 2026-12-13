@@ -4,6 +4,40 @@ All notable changes to DaTer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-13
+
+### Added
+
+- `src/content_unit.h`: a `ContentUnit` boundary with `WholeFileUnit` and
+  `BlockedUnit`. `WholeFileUnit` is a thin wrapper around the existing `Unit`
+  and preserves cartridge/ZIP audit and dedup behavior exactly.
+- `BlockedUnit` data model for future disc images: configurable block size,
+  stride, payload offset, total size and `ContentBlock { offset, size, crc,
+  sha1 }` entries. No block reader or splitter is implemented yet.
+- `src/format_class.h`: cartridge-vs-disc classifier. Disc extensions are
+  `.iso`, `.rvz`, `.wbfs`, `.cso`, `.gcz`, `.nkit`, `.nkit.iso` and
+  `.nkit.gcz`; optional header signatures cover `RVZ`, `WBFS`, `CISO` and the
+  ISO9660 `CD001` descriptor.
+- Disc detection reporting. Detected disc files are listed in the text report,
+  exposed as JSON `discs { detected, supported, paths }`, and announced on
+  stderr as detected but not yet supported. They are never silently treated as
+  cartridges.
+- `docs/phase3-disc-foundation.md` explains the block model, the CRC32+size+
+  SHA1 choice, stride/padding awareness, and how block groups will plug into
+  `dedup.cpp`.
+- New tests for the `WholeFileUnit`/`ContentUnit` wrappers, the `BlockedUnit`
+  data model, the format classifier, and the CLI disc-detection report.
+
+### Changed
+
+- `AuditReport::units` is now `std::vector<ContentUnit>`. The scanner still
+  creates `Unit` objects internally and wraps them as `WholeFileUnit` when the
+  report is assembled. The matching and dedup engines consume `ContentUnit`
+  accessors instead of raw `Unit` fields.
+- This is a C++ library API change; the C ABI in `include/dater.h` is
+  unchanged. Cartridge/ZIP behavior, statuses and existing JSON fields are
+  unchanged.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

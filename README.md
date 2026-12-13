@@ -16,7 +16,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 
 - **License:** GPL-3.0-only
 - **Language:** C++17
-- **Version:** 0.2.0
+- **Version:** 0.3.0
 
 ## Features
 
@@ -37,6 +37,11 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 - **Safe dedup fixes.** A copy/hardlink/move planner previews by default and
   only applies with `--fix`; destinations are re-hashed before any source is
   removed.
+- **Disc-aware content foundation.** `ContentUnit` keeps the existing
+  whole-file cartridge path and adds a `BlockedUnit` data model for future
+  disc images. Disc containers (`.iso`, `.rvz`, `.wbfs`, `.cso`, `.gcz` and
+  NKit variants) are detected and reported as not yet supported instead of
+  being misclassified as cartridges.
 - **Hand-written hashing.** CRC32, MD5, and SHA1 are implemented in
   `src/hash.cpp` with no OpenSSL, Botan, or other crypto dependency.
 - **Parallel by default.** A `std::thread` pool sized to
@@ -125,7 +130,7 @@ report after the summary).
 ```json
 {
   "tool": "dater",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "dat": {
     "path": "tests/fixtures/sample.dat",
     "name": "Sample DAT",
@@ -178,6 +183,11 @@ report after the summary).
     }
   ],
   "unknown": [],
+  "discs": {
+    "detected": 0,
+    "supported": false,
+    "paths": []
+  },
   "plan": [],
   "fix": {
     "planned": 0,
@@ -200,6 +210,8 @@ report after the summary).
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streaming entry hashing, backed by vendored miniz. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat` / `Game` / `Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing. |
 | `src/model.h` | Shared `Entry` / `Unit` scanning model. |
+| `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` is the future disc-block model. |
+| `src/format_class.h` | Cartridge-vs-disc classifier (extensions plus optional header signatures). |
 | `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move planner. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation over the auditor. |
@@ -227,8 +239,17 @@ report after the summary).
   default (`--rename`), with `--fix` required to touch the filesystem.
 - **Content groups.** `src/dedup.cpp` buckets entries by CRC, splits the bucket
   when a stronger hash disagrees, and merges missing tuple fields. DAT entries
-  join the same groups, so a game can be marked fixable when its content exists
-  elsewhere. Alternate payload hashes let headerless DATs match headered files.
+  join the same groups, so a missing or bad game can be marked fixable when its
+  content exists elsewhere. Alternate payload hashes let headerless DATs match
+  headered files.
+- **ContentUnit boundary.** The auditor and dedup engine consume
+  `ContentUnit` accessors, not raw file paths. `WholeFileUnit` delegates to the
+  existing `Unit` unchanged; `BlockedUnit` is a data-only stub for future
+  fixed-size disc blocks. See `docs/phase3-disc-foundation.md`.
+- **Disc detection.** `src/format_class.h` routes cartridges to the existing
+  whole-file path. A detected disc container is listed in `discs` (JSON) and
+  in the text report as "not yet supported"; it is never silently treated as a
+  cartridge.
 - **Fix safety.** Dedup actions are planned first. `--fix` is required to apply
   them. A destination is re-hashed before a source is removed; hardlinks are
   used only on the same filesystem, with automatic copy fallback. A failed
@@ -260,12 +281,17 @@ The suite covers:
 - End-to-end dedup planning and application across parent/clone sets, with
   hardlink replacement, redundant-file deletion, re-hashing of survivors, and
   failure tests proving that unverified moves/deletes leave sources untouched.
+- `WholeFileUnit`/`ContentUnit` delegation, the `BlockedUnit` data model, and
+  the disc/cartridge classifier, including disc-container detection in the CLI
+  JSON report.
 
 ## Roadmap
 
-Not in 0.2.0, deliberately:
+Not in 0.3.0, deliberately:
 
 - GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
+- Disc parsing, block splitting/storage, or disc-image rebuilding.
+- FUSE/VFS mounting or on-the-fly disc views.
 - Rebuilding or repacking ZIPs.
 - Exact TorrentZip byte-identical output (canonical layout is future work).
 - DAT downloading and auto-update.

@@ -22,6 +22,7 @@
 #include "dater.h"
 #include "hash.h"
 #include "nlohmann/json.hpp"
+#include "format_class.h"
 #include "zip.h"
 
 namespace dater {
@@ -182,9 +183,10 @@ bool entry_matches(const Entry& entry, const Rom& rom, KeyKind kind,
   return true;
 }
 
-bool verify_unit(const Unit& unit, const Game& game, KeyKind kind,
+bool verify_unit(const ContentUnit& unit, const Game& game, KeyKind kind,
                  std::vector<RomMatch>& matches) {
-  std::vector<bool> used(unit.entries.size(), false);
+  const auto& entries = unit.entries();
+  std::vector<bool> used(entries.size(), false);
   matches.clear();
   matches.resize(game.roms.size());
   for (size_t i = 0; i < game.roms.size(); ++i) {
@@ -192,18 +194,18 @@ bool verify_unit(const Unit& unit, const Game& game, KeyKind kind,
     RomMatch& match = matches[i];
     match.expected = rom;
     if (rom.nodump) continue;
-    for (size_t j = 0; j < unit.entries.size(); ++j) {
+    for (size_t j = 0; j < entries.size(); ++j) {
       if (used[j]) continue;
       bool via_alt = false;
-      if (!entry_matches(unit.entries[j], rom, kind, via_alt)) continue;
+      if (!entry_matches(entries[j], rom, kind, via_alt)) continue;
       used[j] = true;
       match.found = true;
       match.via_alt = via_alt;
-      match.actual_name = unit.entries[j].name;
-      match.actual_size = unit.entries[j].size;
-      match.actual_crc = crc32_hex(unit.entries[j].crc);
-      match.actual_md5 = unit.entries[j].md5;
-      match.actual_sha1 = unit.entries[j].sha1;
+      match.actual_name = entries[j].name;
+      match.actual_size = entries[j].size;
+      match.actual_crc = crc32_hex(entries[j].crc);
+      match.actual_md5 = entries[j].md5;
+      match.actual_sha1 = entries[j].sha1;
       break;
     }
     if (!match.found) return false;
@@ -211,11 +213,12 @@ bool verify_unit(const Unit& unit, const Game& game, KeyKind kind,
   return true;
 }
 
-bool unit_name_matches(const Unit& unit, const Game& game) {
-  if (names_equal(unit.set_name, game.name)) return true;
-  if (!unit.is_zip && !unit.is_dir_group && unit.entries.size() == 1 &&
+bool unit_name_matches(const ContentUnit& unit, const Game& game) {
+  if (names_equal(unit.set_name(), game.name)) return true;
+  const auto& entries = unit.entries();
+  if (!unit.is_zip() && !unit.is_dir_group() && entries.size() == 1 &&
       !game.roms.empty()) {
-    return names_equal(base_name(unit.entries[0].name), base_name(game.roms[0].name));
+    return names_equal(base_name(entries[0].name), base_name(game.roms[0].name));
   }
   return false;
 }
@@ -228,17 +231,18 @@ std::string safe_filename(std::string name) {
   return name;
 }
 
-std::string suggested_target(const Unit& unit, const Game& game) {
-  if (unit.is_zip) return safe_filename(game.name) + ".zip";
-  if (unit.is_dir_group) return safe_filename(game.name);
+std::string suggested_target(const ContentUnit& unit, const Game& game) {
+  if (unit.is_zip()) return safe_filename(game.name) + ".zip";
+  if (unit.is_dir_group()) return safe_filename(game.name);
   if (!game.roms.empty() && !game.roms[0].name.empty()) {
     return safe_filename(base_name(game.roms[0].name));
   }
-  return safe_filename(game.name) + extension_lower(from_utf8(unit.path));
+  return safe_filename(game.name) + extension_lower(from_utf8(unit.path()));
 }
 
-void describe_mismatch(const Unit& unit, const Game& game,
+void describe_mismatch(const ContentUnit& unit, const Game& game,
                        std::vector<RomMatch>& matches) {
+  const auto& entries = unit.entries();
   matches.clear();
   matches.resize(game.roms.size());
   for (size_t i = 0; i < game.roms.size(); ++i) {
@@ -246,16 +250,16 @@ void describe_mismatch(const Unit& unit, const Game& game,
     match.expected = game.roms[i];
     if (game.roms[i].nodump) continue;
     const Entry* candidate = nullptr;
-    for (const auto& entry : unit.entries) {
+    for (const auto& entry : entries) {
       if (names_equal(base_name(entry.name), base_name(game.roms[i].name))) {
         candidate = &entry;
         break;
       }
     }
-    if (candidate == nullptr && unit.entries.size() == 1) {
-      candidate = &unit.entries.front();
+    if (candidate == nullptr && entries.size() == 1) {
+      candidate = &entries.front();
     }
-    if (candidate == nullptr && unit.entries.empty()) continue;
+    if (candidate == nullptr && entries.empty()) continue;
     if (candidate != nullptr) {
       match.actual_name = candidate->name;
       match.actual_size = candidate->size;
@@ -286,8 +290,8 @@ struct Index {
   std::unordered_map<std::string, std::vector<size_t>> alt_md5;
   std::unordered_map<std::string, std::vector<size_t>> alt_sha1;
 
-  void add(const Unit& unit, size_t unit_index) {
-    for (const auto& entry : unit.entries) {
+  void add(const ContentUnit& unit, size_t unit_index) {
+    for (const auto& entry : unit.entries()) {
       crc[crc32_hex(entry.crc)].push_back(unit_index);
       if (!entry.md5.empty()) md5[entry.md5].push_back(unit_index);
       if (!entry.sha1.empty()) sha1[entry.sha1].push_back(unit_index);
@@ -315,8 +319,9 @@ struct Index {
   }
 };
 
-bool collect_units(const fs::path& root, bool recursive, std::vector<Unit>& units,
-                   std::string& error) {
+bool collect_units(const fs::path& root, bool recursive,
+                   std::vector<ContentUnit>& units,
+                   std::vector<std::string>& disc_paths, std::string& error) {
   std::error_code ec;
   if (!fs::is_directory(root, ec)) {
     error = "ROM folder not found: " + to_utf8(root);
@@ -346,26 +351,31 @@ bool collect_units(const fs::path& root, bool recursive, std::vector<Unit>& unit
 
   std::map<std::string, std::vector<fs::path>> directory_groups;
   for (const auto& file : files) {
+    const std::string relative = to_utf8(fs::relative(file, root, ec));
+    if (classify_format(relative) == ContentFormat::Disc) {
+      disc_paths.push_back(relative);
+      continue;
+    }
     const std::string ext = extension_lower(file);
     if (ext == ".zip") {
       Unit unit;
       unit.path = to_utf8(file);
-      unit.relative = to_utf8(fs::relative(file, root, ec));
+      unit.relative = relative;
       unit.is_zip = true;
       unit.set_name = stem(file);
-      units.push_back(std::move(unit));
+      units.emplace_back(std::move(unit));
       continue;
     }
     fs::path parent = file.parent_path();
     if (parent == root) {
       Unit unit;
       unit.path = to_utf8(file);
-      unit.relative = to_utf8(fs::relative(file, root, ec));
+      unit.relative = relative;
       unit.set_name = stem(file);
       Entry entry;
       entry.name = basename(file);
       unit.entries.push_back(std::move(entry));
-      units.push_back(std::move(unit));
+      units.emplace_back(std::move(unit));
     } else {
       directory_groups[to_utf8(fs::relative(parent, root, ec))].push_back(file);
     }
@@ -383,13 +393,15 @@ bool collect_units(const fs::path& root, bool recursive, std::vector<Unit>& unit
       entry.name = basename(file);
       unit.entries.push_back(std::move(entry));
     }
-    units.push_back(std::move(unit));
+    units.emplace_back(std::move(unit));
   }
 
   // Keep output deterministic regardless of directory iteration order.
-  std::sort(units.begin(), units.end(), [](const Unit& a, const Unit& b) {
-    return a.relative < b.relative;
-  });
+  std::sort(units.begin(), units.end(),
+            [](const ContentUnit& a, const ContentUnit& b) {
+              return a.relative() < b.relative();
+            });
+  std::sort(disc_paths.begin(), disc_paths.end());
   return true;
 }
 
@@ -461,7 +473,7 @@ void hash_unit(Unit& unit, const AuditOptions& options) {
 }
 
 void match_game(const Game& game, const AuditOptions& options, const Index& index,
-                const std::vector<Unit>& units,
+                const std::vector<ContentUnit>& units,
                 std::vector<std::atomic<bool>>& used, GameResult& result) {
   result = GameResult{};
   result.game = game;
@@ -489,21 +501,21 @@ void match_game(const Game& game, const AuditOptions& options, const Index& inde
   const auto candidates = index.lookup(rom_key(*anchor, kind), kind);
   if (!candidates.empty()) {
     for (size_t unit_index : candidates) {
-      const Unit& unit = units[unit_index];
-      if (!unit.error.empty()) continue;
+      const ContentUnit& unit = units[unit_index];
+      if (!unit.error().empty()) continue;
       std::vector<RomMatch> matches;
       if (!verify_unit(unit, game, kind, matches)) continue;
       used[unit_index].store(true);
       result.roms = std::move(matches);
-      result.matched_path = unit.path;
-      result.matched_name = unit.set_name;
+      result.matched_path = unit.path();
+      result.matched_name = unit.set_name();
       if (unit_name_matches(unit, game)) {
         result.status = SetStatus::Correct;
-        result.detail = unit.is_zip ? "archive matches" : "file matches";
+        result.detail = unit.is_zip() ? "archive matches" : "file matches";
       } else {
         result.status = SetStatus::Misnamed;
         result.suggested_name = suggested_target(unit, game);
-        result.detail = "checksums match; found as \"" + unit.set_name + "\"";
+        result.detail = "checksums match; found as \"" + unit.set_name() + "\"";
         if (!result.suggested_name.empty()) {
           result.detail += ", rename to \"" + result.suggested_name + "\"";
         }
@@ -513,13 +525,13 @@ void match_game(const Game& game, const AuditOptions& options, const Index& inde
   }
 
   for (size_t unit_index = 0; unit_index < units.size(); ++unit_index) {
-    const Unit& unit = units[unit_index];
-    if (!unit.error.empty()) continue;
+    const ContentUnit& unit = units[unit_index];
+    if (!unit.error().empty()) continue;
     if (!unit_name_matches(unit, game)) continue;
     used[unit_index].store(true);
     result.status = SetStatus::Bad;
-    result.matched_path = unit.path;
-    result.matched_name = unit.set_name;
+    result.matched_path = unit.path();
+    result.matched_name = unit.set_name();
     describe_mismatch(unit, game, result.roms);
     result.detail = mismatch_detail(result.roms);
     return;
@@ -569,22 +581,28 @@ bool audit(const std::string& dat_path, const std::string& folder,
   if (!parse_dat_file(dat_path, report.dat, error)) return false;
 
   const fs::path root = from_utf8(folder);
-  std::vector<Unit> units;
-  if (!collect_units(root, options.recursive, units, error)) return false;
+  std::vector<ContentUnit> units;
+  std::vector<std::string> disc_paths;
+  if (!collect_units(root, options.recursive, units, disc_paths, error)) {
+    return false;
+  }
+  report.disc_paths = std::move(disc_paths);
 
   const unsigned threads = resolve_threads(options.threads);
   report.threads_used = threads;
   {
     ThreadPool pool(threads);
     for (auto& unit : units) {
-      pool.submit([&unit, &options] { hash_unit(unit, options); });
+      Unit* whole = unit.as_whole_file();
+      if (whole == nullptr) continue;
+      pool.submit([whole, &options] { hash_unit(*whole, options); });
     }
     pool.wait();
   }
 
   Index index;
   for (size_t i = 0; i < units.size(); ++i) {
-    if (units[i].error.empty()) index.add(units[i], i);
+    if (units[i].error().empty()) index.add(units[i], i);
   }
 
   std::vector<std::atomic<bool>> used(units.size());
@@ -613,7 +631,7 @@ bool audit(const std::string& dat_path, const std::string& folder,
 
   for (size_t i = 0; i < units.size(); ++i) {
     if (used[i].load()) continue;
-    report.unknown_paths.push_back(units[i].relative);
+    report.unknown_paths.push_back(units[i].relative());
   }
   std::sort(report.unknown_paths.begin(), report.unknown_paths.end());
 
@@ -667,6 +685,13 @@ std::string render_text(const AuditReport& report) {
       << report.dedup.fixable_games << " fixable set(s)\n";
   for (const auto& path : report.unknown_paths) {
     out << "  unknown: " << path << "\n";
+  }
+  if (!report.disc_paths.empty()) {
+    out << "Disc images detected but not yet supported: "
+        << report.disc_paths.size() << "\n";
+    for (const auto& path : report.disc_paths) {
+      out << "  disc (not yet supported): " << path << "\n";
+    }
   }
   if (!report.fix_result.actions.empty()) {
     out << "\nFix plan: " << report.fix_result.planned << " action(s), "
@@ -756,6 +781,9 @@ std::string render_json(const AuditReport& report) {
   }
   root["games"] = std::move(games);
   root["unknown"] = report.unknown_paths;
+  root["discs"] = {{"detected", report.disc_paths.size()},
+                   {"supported", false},
+                   {"paths", report.disc_paths}};
   json plan = json::array();
   for (const auto& action : report.fix_result.actions) {
     json item = {{"op", fix_op_name(action.op)},

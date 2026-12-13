@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dater VERSION 0.2.0 LANGUAGES C CXX)
+project(dater VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -106,6 +106,7 @@ if(DATER_BUILD_TESTS)
     tests/test_dedup.cpp
     tests/test_auditor.cpp
     tests/test_fix_planner.cpp
+    tests/test_content_unit.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -157,4 +158,12 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_dedup_json PROPERTIES
     PASS_REGULAR_EXPRESSION "\"dedup\"[ ]*:")
+
+  add_test(NAME dater_cli_disc_detection
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample.dat
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/discs
+      --json)
+  set_tests_properties(dater_cli_disc_detection PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"supported\"[ ]*:[ ]*false")
 endif()

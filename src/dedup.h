@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "content_unit.h"
 #include "model.h"
 
 namespace dater {
@@ -86,12 +87,12 @@ ContentKey alt_key_from_entry(const Entry& entry);
 bool key_compatible(const ContentKey& a, const ContentKey& b);
 void merge_key(ContentKey& target, const ContentKey& source);
 
-std::vector<ContentGroup> build_groups(const std::vector<Unit>& units,
+std::vector<ContentGroup> build_groups(const std::vector<ContentUnit>& units,
                                        const Dat& dat);
 void compute_dedup(AuditReport& report,
                    const std::vector<ContentGroup>& groups);
 
-bool entry_path(const std::vector<Unit>& units, const EntryRef& ref,
+bool entry_path(const std::vector<ContentUnit>& units, const EntryRef& ref,
                 std::string& path, bool& in_zip);
 
 FixResult plan_fixes(AuditReport& report, bool prefer_hardlink,
