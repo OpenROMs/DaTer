@@ -362,6 +362,7 @@ std::vector<ContentGroup> build_groups(const std::vector<ContentUnit>& units,
   for (size_t unit_index = 0; unit_index < units.size(); ++unit_index) {
     const ContentUnit& unit = units[unit_index];
     if (!unit.error().empty()) continue;
+    if (unit.is_disc()) continue;  // disc blocks are report-only for now
     const auto& entries = unit.entries();
     for (size_t entry_index = 0; entry_index < entries.size(); ++entry_index) {
       const Entry& entry = entries[entry_index];
@@ -503,6 +504,7 @@ bool entry_path(const std::vector<ContentUnit>& units, const EntryRef& ref,
   const ContentUnit& unit = units[ref.unit];
   const auto& entries = unit.entries();
   if (ref.entry >= entries.size()) return false;
+  if (unit.is_disc()) return false;
   in_zip = unit.is_zip();
   if (unit.is_zip()) {
     path = unit.path();

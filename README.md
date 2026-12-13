@@ -16,7 +16,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 
 - **License:** GPL-3.0-only
 - **Language:** C++17
-- **Version:** 0.3.0
+- **Version:** 0.4.0
 
 ## Features
 
@@ -37,6 +37,17 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 - **Safe dedup fixes.** A copy/hardlink/move planner previews by default and
   only applies with `--fix`; destinations are re-hashed before any source is
   removed.
+- **ZIP repacking.** `--repack` rebuilds a bad or missing set from entries
+  scattered across other ZIPs. The new archive is re-read and verified against
+  the DAT before the old archive is replaced; any mismatch removes the partial
+  output and leaves every source untouched.
+- **Canonical ZIP layout.** New archives follow the TorrentZip-style ordering,
+  timestamp, no-extra-field and archive-comment rules. This is layout-only:
+  byte-for-byte identity with reference TorrentZip tools is not yet claimed.
+- **Read-only GameCube support.** GameCube `.iso` files are audited by their
+  whole-image DAT hash and reported with boot.bin metadata, FST file listings
+  and a fixed-size CRC32+SHA1 block summary. No disc fix, repack or write
+  action is performed.
 - **Disc-aware content foundation.** `ContentUnit` keeps the existing
   whole-file cartridge path and adds a `BlockedUnit` data model for future
   disc images. Disc containers (`.iso`, `.rvz`, `.wbfs`, `.cso`, `.gcz` and
@@ -92,6 +103,9 @@ root.
 
 # Apply the plan with hardlinks (same filesystem), verifying every copy first
 ./build/dater --dat no-intro.xml --folder /roms --dedup --hardlink --fix
+
+# Rebuild fixable sets from ZIP entries, verifying the new archive first
+./build/dater --dat no-intro.xml --folder /roms --dedup --fix --repack
 ```
 
 ### Options
@@ -109,6 +123,7 @@ root.
 | `--dedup` | Group identical content, hash alternate headers, and print a dedup plan |
 | `--hardlink` | Prefer hardlinks when applying dedup fixes (same filesystem only) |
 | `--move` | Allow moving a source instead of copying it |
+| `--repack` | Rebuild fixable sets as canonical ZIPs (requires `--fix`; implies `--dedup`) |
 | `--fix` | Apply renames and, with `--dedup`, the dedup plan |
 | `-h`, `--help` | Show help |
 | `-V`, `--version` | Show the version |
@@ -130,7 +145,7 @@ report after the summary).
 ```json
 {
   "tool": "dater",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "dat": {
     "path": "tests/fixtures/sample.dat",
     "name": "Sample DAT",
@@ -138,7 +153,7 @@ report after the summary).
     "version": "1.0"
   },
   "folder": "tests/fixtures/roms",
-  "options": { "md5": false, "sha1": false, "dedup": false, "hardlink": false, "move": false, "threads": 4 },
+  "options": { "md5": false, "sha1": false, "dedup": false, "hardlink": false, "move": false, "repack": false, "threads": 4 },
   "stats": {
     "total": 5,
     "correct": 2,
@@ -186,12 +201,14 @@ report after the summary).
   "discs": {
     "detected": 0,
     "supported": false,
-    "paths": []
+    "paths": [],
+    "gamecube": []
   },
   "plan": [],
   "fix": {
     "planned": 0,
     "applied": 0,
+    "repacked": 0,
     "failed": 0,
     "planned_reclaimed_bytes": 0,
     "reclaimed_bytes": 0
@@ -208,11 +225,13 @@ report after the summary).
 | `src/header.{h,cpp}` | Console-header detection (NES/FDS/Lynx/SNES/A7800/PCE/PSID/SPC) and payload offsets. |
 | `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1, including payload hashes after a detected header. |
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streaming entry hashing, backed by vendored miniz. |
+| `src/zip_writer.{h,cpp}` | Canonical TorrentZip-style ZIP writer, entry verifier and experimental byte-identical comparison helper. |
+| `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header, FST listing and fixed-size block hashing. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat` / `Game` / `Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing. |
 | `src/model.h` | Shared `Entry` / `Unit` scanning model. |
-| `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` is the future disc-block model. |
+| `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` now carries real GameCube blocks. |
 | `src/format_class.h` | Cartridge-vs-disc classifier (extensions plus optional header signatures). |
-| `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move planner. |
+| `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move/repack planner. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation over the auditor. |
 | `src/cli.cpp` | `dater` command-line front end. |
@@ -244,12 +263,18 @@ report after the summary).
   headered files.
 - **ContentUnit boundary.** The auditor and dedup engine consume
   `ContentUnit` accessors, not raw file paths. `WholeFileUnit` delegates to the
-  existing `Unit` unchanged; `BlockedUnit` is a data-only stub for future
-  fixed-size disc blocks. See `docs/phase3-disc-foundation.md`.
+  existing `Unit` unchanged; `BlockedUnit` now has a real read-only GameCube
+  block implementation. See `docs/phase3-disc-foundation.md` and
+  `docs/phase4-repack-and-gamecube.md`.
 - **Disc detection.** `src/format_class.h` routes cartridges to the existing
-  whole-file path. A detected disc container is listed in `discs` (JSON) and
-  in the text report as "not yet supported"; it is never silently treated as a
-  cartridge.
+  whole-file path. GameCube `.iso` files are also audited by their whole-image
+  hash and reported read-only with FST and block summaries. Other disc
+  containers are listed as unsupported. Disc units are excluded from dedup,
+  fix, repack and rename actions.
+- **Canonical ZIP caveat.** The writer is layout-only. Byte identity with a
+  reference TorrentZip archive also depends on the exact deflate stream; miniz
+  is not guaranteed to match zlib 1.1.3/1.2.x at level 9. Use
+  `zip_is_byte_identical_to_reference()` only as an experimental pair check.
 - **Fix safety.** Dedup actions are planned first. `--fix` is required to apply
   them. A destination is re-hashed before a source is removed; hardlinks are
   used only on the same filesystem, with automatic copy fallback. A failed
@@ -284,16 +309,25 @@ The suite covers:
 - `WholeFileUnit`/`ContentUnit` delegation, the `BlockedUnit` data model, and
   the disc/cartridge classifier, including disc-container detection in the CLI
   JSON report.
+- Canonical ZIP layout fields and comment, zero-length entries, deterministic
+  output, repack round trips, bad-ZIP repair, and rollback after a forced
+  source/content mismatch.
+- Synthetic GameCube boot header and FST parsing, deterministic block
+  splitting, duplicate-block summaries, and JSON reporting alongside the
+  existing disc-detection fields.
 
 ## Roadmap
 
-Not in 0.3.0, deliberately:
+Not in 0.4.0, deliberately:
 
 - GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
-- Disc parsing, block splitting/storage, or disc-image rebuilding.
+- Disc writing, block extraction/storage, or disc-image rebuilding. GameCube
+  metadata and block reporting are read-only; Wii and other disc formats are
+  not implemented.
+- Feeding disc blocks into dedup, fix or repack actions.
 - FUSE/VFS mounting or on-the-fly disc views.
-- Rebuilding or repacking ZIPs.
-- Exact TorrentZip byte-identical output (canonical layout is future work).
+- Exact TorrentZip byte-identical output. DaTer writes a canonical layout but
+  does not claim reference-zlib deflate identity.
 - DAT downloading and auto-update.
 - 7z/RAR support (ZIP only for now).
 

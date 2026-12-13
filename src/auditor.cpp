@@ -354,6 +354,17 @@ bool collect_units(const fs::path& root, bool recursive,
     const std::string relative = to_utf8(fs::relative(file, root, ec));
     if (classify_format(relative) == ContentFormat::Disc) {
       disc_paths.push_back(relative);
+      std::string disc_error;
+      if (!is_gamecube_iso(to_utf8(file), disc_error)) continue;
+      Unit unit;
+      unit.path = to_utf8(file);
+      unit.relative = relative;
+      unit.set_name = stem(file);
+      unit.is_disc = true;
+      Entry entry;
+      entry.name = basename(file);
+      unit.entries.push_back(std::move(entry));
+      units.emplace_back(std::move(unit));
       continue;
     }
     const std::string ext = extension_lower(file);
@@ -636,6 +647,26 @@ bool audit(const std::string& dat_path, const std::string& folder,
   std::sort(report.unknown_paths.begin(), report.unknown_paths.end());
 
   report.units = std::move(units);
+  for (const ContentUnit& unit : report.units) {
+    if (!unit.is_disc()) continue;
+    GameCubeInfo info;
+    std::string gc_error;
+    if (read_gamecube(unit.path(), info, gc_error)) {
+      info.relative = unit.relative();
+      if (populate_gamecube_blocks(unit.path(), kDefaultGameCubeBlockSize,
+                                   info.blocks, gc_error)) {
+        info.blocks.relative() = unit.relative();
+        info.block_summary = summarize_blocks(info.blocks);
+      } else {
+        info.error = gc_error;
+      }
+    } else {
+      info.path = unit.path();
+      info.relative = unit.relative();
+      info.error = gc_error;
+    }
+    report.gamecube.push_back(std::move(info));
+  }
   report.groups = build_groups(report.units, report.dat);
   compute_dedup(report, report.groups);
   return true;
@@ -687,10 +718,28 @@ std::string render_text(const AuditReport& report) {
     out << "  unknown: " << path << "\n";
   }
   if (!report.disc_paths.empty()) {
-    out << "Disc images detected but not yet supported: "
-        << report.disc_paths.size() << "\n";
+    std::unordered_map<std::string, const GameCubeInfo*> gamecube_by_path;
+    for (const GameCubeInfo& info : report.gamecube) {
+      gamecube_by_path[info.relative] = &info;
+    }
+    out << "Disc images detected: " << report.disc_paths.size() << "\n";
     for (const auto& path : report.disc_paths) {
-      out << "  disc (not yet supported): " << path << "\n";
+      const auto found = gamecube_by_path.find(path);
+      if (found == gamecube_by_path.end()) {
+        out << "  disc (not yet supported): " << path << "\n";
+        continue;
+      }
+      const GameCubeInfo& info = *found->second;
+      out << "  gamecube (read-only): " << path;
+      if (!info.error.empty()) {
+        out << " error: " << info.error;
+      } else {
+        out << " (" << info.files.size() << " files, "
+            << info.block_summary.count << " blocks, "
+            << info.block_summary.dedup_potential_bytes
+            << " bytes duplicate potential)";
+      }
+      out << "\n";
     }
   }
   if (!report.fix_result.actions.empty()) {
@@ -785,9 +834,41 @@ std::string render_json(const AuditReport& report) {
   }
   root["games"] = std::move(games);
   root["unknown"] = report.unknown_paths;
+  json gamecube = json::array();
+  for (const GameCubeInfo& info : report.gamecube) {
+    json files = json::array();
+    for (const GameCubeFile& file : info.files) {
+      files.push_back({{"path", file.path},
+                       {"offset", file.offset},
+                       {"size", file.size}});
+    }
+    json item = {{"path", info.relative},
+                 {"read_only", true},
+                 {"game_code", info.header.game_code},
+                 {"maker_code", info.header.maker_code},
+                 {"disc_number", info.header.disc_number},
+                 {"version", info.header.version},
+                 {"magic", info.header.magic},
+                 {"title", info.header.title},
+                 {"fst_offset", info.header.fst_offset},
+                 {"fst_size", info.header.fst_size},
+                 {"files", std::move(files)},
+                 {"blocks", {{"block_size", info.blocks.block_size},
+                             {"count", info.block_summary.count},
+                             {"total_size", info.block_summary.total_size},
+                             {"unique_blocks", info.block_summary.unique_blocks},
+                             {"unique_bytes", info.block_summary.unique_bytes},
+                             {"duplicate_blocks",
+                              info.block_summary.duplicate_blocks},
+                             {"dedup_potential_bytes",
+                              info.block_summary.dedup_potential_bytes}}}};
+    item["error"] = info.error.empty() ? json(nullptr) : json(info.error);
+    gamecube.push_back(std::move(item));
+  }
   root["discs"] = {{"detected", report.disc_paths.size()},
                    {"supported", false},
-                   {"paths", report.disc_paths}};
+                   {"paths", report.disc_paths},
+                   {"gamecube", std::move(gamecube)}};
   json plan = json::array();
   for (const auto& action : report.fix_result.actions) {
     json item = {{"op", fix_op_name(action.op)},
@@ -819,6 +900,17 @@ bool rename_misnamed(AuditReport& report, bool apply, std::vector<std::string>& 
   for (auto& result : report.games) {
     if (result.status != SetStatus::Misnamed) continue;
     if (result.suggested_name.empty() || result.matched_path.empty()) continue;
+    bool disc = false;
+    for (const ContentUnit& unit : report.units) {
+      if (unit.path() == result.matched_path && unit.is_disc()) {
+        disc = true;
+        break;
+      }
+    }
+    if (disc) {
+      log.push_back("skip: disc image is read-only: " + result.matched_path);
+      continue;
+    }
     const fs::path source = from_utf8(result.matched_path);
     const fs::path target = source.parent_path() / from_utf8(result.suggested_name);
     if (source == target) continue;

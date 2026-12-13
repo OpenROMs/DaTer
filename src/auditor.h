@@ -7,6 +7,7 @@
 #include "content_unit.h"
 #include "dat_parser.h"
 #include "dedup.h"
+#include "disc/gamecube.h"
 #include "model.h"
 
 namespace dater {
@@ -56,7 +57,8 @@ struct AuditReport {
   unsigned threads_used = 1;
   std::vector<GameResult> games;
   std::vector<std::string> unknown_paths;
-  std::vector<std::string> disc_paths;  // detected disc images, not yet supported
+  std::vector<std::string> disc_paths;  // all detected disc images
+  std::vector<GameCubeInfo> gamecube;   // read-only GameCube metadata/report
   size_t correct = 0;
   size_t misnamed = 0;
   size_t bad = 0;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dater VERSION 0.3.0 LANGUAGES C CXX)
+project(dater VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,7 @@ set(DATER_SOURCES
   src/hash.cpp
   src/zip.cpp
   src/zip_writer.cpp
+  src/disc/gamecube.cpp
   src/dat_parser.cpp
   src/dedup.cpp
   src/auditor.cpp
@@ -109,6 +110,7 @@ if(DATER_BUILD_TESTS)
     tests/test_fix_planner.cpp
     tests/test_content_unit.cpp
     tests/test_zip_writer.cpp
+    tests/test_gamecube.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -168,4 +170,12 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_disc_detection PROPERTIES
     PASS_REGULAR_EXPRESSION "\"supported\"[ ]*:[ ]*false")
+
+  add_test(NAME dater_cli_gamecube_json
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/gamecube.dat
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/gamecube
+      --json)
+  set_tests_properties(dater_cli_gamecube_json PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"dedup_potential_bytes\"[ ]*:")
 endif()

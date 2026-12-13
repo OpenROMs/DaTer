@@ -19,11 +19,13 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/header.{h,cpp}` | Console-header detection (NES/FDS/Lynx/SNES/A7800/PCE/PSID/SPC) and payload offsets. |
 | `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1, including payload hashes after a detected header. **No external crypto libraries.** |
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streamed entry hashing, backed by vendored miniz. |
+| `src/zip_writer.{h,cpp}` | Canonical TorrentZip-style ZIP writer, entry verifier and experimental byte-identical comparison helper. Layout-only; do not claim reference TorrentZip byte identity. |
+| `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header/FST parser and fixed-size block hashing. No write path. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
 | `src/model.h` | Shared `Entry`/`Unit` scanning model. |
-| `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` is the future disc-block data model. |
+| `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` carries real read-only GameCube blocks. |
 | `src/format_class.h` | Cartridge-vs-disc classifier (disc extensions plus optional header signatures). |
-| `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move planner. |
+| `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move/repack planner. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum index, thread pool, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation (`dater_version`, `dater_audit_json`, …). |
 | `src/cli.cpp` | `dater` command-line front end. |
@@ -55,10 +57,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Acceptance smoke test:
+Acceptance smoke tests:
 
 ```bash
 ./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --json
+./build/dater --dat tests/fixtures/gamecube.dat --folder tests/fixtures/gamecube --json
 ```
 
 The first configure fetches the Catch2 v2.13.10 single header via
@@ -84,6 +87,13 @@ The first configure fetches the Catch2 v2.13.10 single header via
 - Treat archive paths as untrusted. Rename targets are reduced to a single
   filename; existing targets are never overwritten. Future extraction code
   must stay Zip-Slip safe.
+- `zip_write_canonical` is layout-only. Keep `/` names, case-insensitive order
+  with a case-sensitive tie-break, fixed DOS timestamp 0x2198BC00, no extra
+  fields/data descriptors, deflate level 9, `03 00` for zero-length entries,
+  and `TORRENTZIPPED-<crc32-of-central-directory>`.
+- `zip_is_byte_identical_to_reference` is experimental. Miniz deflate is not
+  guaranteed to match zlib 1.1.3/1.2.x; do not claim general TorrentZip byte
+  identity in README, CLI help or release notes.
 
 ### Hashing
 
@@ -92,24 +102,29 @@ The first configure fetches the Catch2 v2.13.10 single header via
 - CRC values from DATs are normalised to lowercase 8-hex strings; MD5/SHA1 to
   32/40 lowercase hex characters. Invalid checksums are dropped, not guessed.
 
-### ContentUnit foundation
+### ContentUnit foundation and read-only discs
 
 - `src/content_unit.h` is the boundary for content kinds. `WholeFileUnit`
-  delegates to the existing `Unit`; `BlockedUnit` is data-only until a disc
-  reader exists. Do not add block splitting or disc parsing in Phase 3.
+  delegates to the existing `Unit`; `BlockedUnit` has a real read-only GameCube
+  block implementation. Keep other disc formats data-only until their reader
+  lands.
 - `AuditReport::units` is `std::vector<ContentUnit>`. New code must use
   `path()`, `relative()`, `set_name()`, `error()`, `is_zip()`,
-  `is_dir_group()` and `entries()`, not raw `Unit` fields. `as_whole_file()`
-  and `as_blocked()` are for typed access only.
+  `is_dir_group()`, `is_disc()` and `entries()`, not raw `Unit` fields.
+  `as_whole_file()` and `as_blocked()` are for typed access only.
 - `src/format_class.h` recognizes disc containers by extension: `.iso`,
   `.rvz`, `.wbfs`, `.cso`, `.gcz`, `.nkit`, `.nkit.iso`, `.nkit.gcz`.
   Everything else defaults to `Cartridge`.
-- Disc files are skipped by the scanner and recorded in
-  `AuditReport::disc_paths`. Text output and JSON (`discs { detected,
-  supported, paths }`) must say they are detected but not yet supported. Never
-  silently classify a disc as a cartridge.
-- Keep the C ABI stable. The `ContentUnit` change is a C++ library API change,
-  not a C ABI change.
+- GameCube `.iso` files are detected by the boot magic `0xC2339F3D`, audited
+  by their whole-image hash, and recorded in `AuditReport::gamecube` with
+  boot/FST metadata and fixed-size CRC32+SHA1 block summaries.
+- Other disc files are recorded in `AuditReport::disc_paths` and reported as
+  unsupported. Never silently classify a disc as a cartridge.
+- Disc units (`is_disc()`) are excluded from content groups, dedup, fix,
+  repack and rename actions. Block data is report-only; do not feed it into
+  cartridge fix paths.
+- Keep the C ABI stable. ContentUnit/disc additions are C++ library API
+  changes, not C ABI changes.
 
 ### Content groups and dedup
 
@@ -136,6 +151,12 @@ The first configure fetches the Catch2 v2.13.10 single header via
   back to a copy and records the strategy; never fail silently.
 - Never delete a file that is the only entry in its content group, is protected
   by a correct/misnamed set, or is the source of an earlier failed action.
+- `--repack` requires `--fix`. Write the new ZIP to a temporary path, re-read
+  and verify every entry against the expected size/CRC/SHA1, and only then
+  replace the target. On mismatch, remove the temporary archive and leave the
+  old target and every source untouched. Report the failure for that game only.
+- Disc units are never sources or targets for copy/move/repack/rename actions
+  in the current phase.
 
 ### Matching and statuses
 
@@ -205,3 +226,5 @@ Notes:
 | Rename preview | `./build/dater --dat <dat> --folder <dir> --rename` |
 | Dedup preview | `./build/dater --dat <dat> --folder <dir> --dedup` |
 | Apply renames + dedup | `./build/dater --dat <dat> --folder <dir> --dedup --hardlink --fix` |
+| Repack ZIP fixes | `./build/dater --dat <dat> --folder <dir> --dedup --fix --repack` |
+| GameCube fixture | `./build/dater --dat tests/fixtures/gamecube.dat --folder tests/fixtures/gamecube --json` |

@@ -4,6 +4,64 @@ All notable changes to DaTer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-13
+
+### Added
+
+- `src/zip_writer.{h,cpp}`: deterministic TorrentZip-style ZIP output built on
+  the existing vendored miniz. The layout uses `/` names, case-insensitive
+  entry order with a case-sensitive tie-break, the fixed DOS timestamp
+  `0x2198BC00`, no extra fields or data descriptors, deflate level 9, the
+  two-byte `03 00` empty deflate stream for zero-length entries, and the
+  `TORRENTZIPPED-<crc32-of-central-directory>` comment.
+- Canonical ZIP verification helpers: `zip_verify_sources()` re-reads a new
+  archive and checks entry names, sizes, CRC32 and optional SHA1;
+  `zip_is_byte_identical_to_reference()` is a separate, experimental pair-wise
+  byte comparison.
+- `--repack` (requires `--fix`, implies `--dedup`). Bad or missing sets whose
+  content is scattered across ZIP entries can be rebuilt into a correct ZIP.
+  The new archive is verified against the DAT before the target is replaced;
+  on any mismatch the temporary output is deleted and all sources remain
+  untouched. Failures are reported per game and never abort the run.
+- `FixOp::Repack`, `FixAction::repack_sources`, `FixResult::repacked`, and
+  JSON `fix.repacked` / plan `repack_entries` fields.
+- `src/disc/gamecube.{h,cpp}`: read-only GameCube boot.bin parser (game code,
+  maker code, disc number/version, `0xC2339F3D` magic, title, DOL/FST offsets)
+  and FST file listing. Synthetic fixture only; no copyrighted disc data.
+- Real GameCube `BlockedUnit` population: 32 KiB fixed-size blocks over the
+  image data region, each with `ContentBlock { offset, size, crc, sha1 }`.
+  `summarize_blocks()` reports count, total size, unique blocks/bytes,
+  duplicate blocks and dedup potential.
+- GameCube `.iso` files are audited by their whole-image DAT hash, then
+  reported in JSON under `discs.gamecube[]` with boot/FST metadata and a
+  `blocks` summary. `discs.supported` remains `false` because no disc-level
+  fix, repack or write action exists yet.
+- Tests: canonical layout fields and hand-built central directory, zero-length
+  entries, deterministic output, repack round trip, bad-ZIP repair, forced
+  source mismatch rollback, GameCube boot/FST parsing, deterministic block
+  splitting, duplicate-block summaries and GameCube JSON reporting.
+- `docs/phase4-repack-and-gamecube.md` documents the repack safety contract,
+  the canonical layout caveat and the read-only GameCube scope.
+
+### Changed
+
+- `Unit` and `ContentUnit` expose `is_disc()`. GameCube images are audited as
+  whole files but excluded from content groups and from dedup, fix, repack and
+  rename actions, so no disc-level fix path exists.
+- `AuditReport` gains `std::vector<GameCubeInfo> gamecube`; the CLI stderr note
+  distinguishes read-only GameCube images from unsupported disc containers.
+- The version is now 0.4.0.
+
+### Notes
+
+- The canonical writer is **layout-only**. Byte-for-byte identity with a
+  reference TorrentZip archive also depends on miniz's deflate matching
+  zlib 1.1.3/1.2.x at level 9. That is not guaranteed and is not claimed;
+  `zip_is_byte_identical_to_reference()` exists only to check a specific pair
+  experimentally. README and CLI help do not claim TorrentZip compatibility.
+- GameCube support is read-only metadata/block reporting. There is no disc
+  block extraction, dedup participation, repacking, writing or Wii support.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

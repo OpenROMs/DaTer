@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -174,10 +175,22 @@ int main(int argc, char** argv) {
   }
 
   if (!report.disc_paths.empty()) {
+    std::unordered_map<std::string, const dater::GameCubeInfo*> gamecube;
+    for (const auto& info : report.gamecube) gamecube[info.relative] = &info;
+    const size_t unsupported =
+        report.disc_paths.size() - report.gamecube.size();
     std::cerr << "Note: " << report.disc_paths.size()
-              << " disc image(s) detected but not yet supported:\n";
+              << " disc image(s) detected";
+    if (unsupported > 0) {
+      std::cerr << ", " << unsupported << " not yet supported";
+    }
+    std::cerr << ":\n";
     for (const auto& path : report.disc_paths) {
-      std::cerr << "  " << path << "\n";
+      if (gamecube.find(path) != gamecube.end()) {
+        std::cerr << "  " << path << " (GameCube, read-only)\n";
+      } else {
+        std::cerr << "  " << path << " (not yet supported)\n";
+      }
     }
     std::cerr << "\n";
   }

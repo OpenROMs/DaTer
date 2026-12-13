@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<datafile>
+  <header>
+    <name>Synthetic GameCube</name>
+    <description>Hand-built synthetic fixture; no copyrighted disc data.</description>
+  </header>
+  <game name="Synthetic GameCube">
+    <description>Synthetic GameCube</description>
+    <rom name="synthetic.gc.iso" size="131072" crc="404001bc" sha1="0dd16336ef99c98505459b916d912cdc0bdc0411"/>
+  </game>
+</datafile>

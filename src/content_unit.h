@@ -24,6 +24,7 @@ struct WholeFileUnit {
   const std::string& error() const { return data.error; }
   bool is_zip() const { return data.is_zip; }
   bool is_dir_group() const { return data.is_dir_group; }
+  bool is_disc() const { return data.is_disc; }
   const std::vector<Entry>& entries() const { return data.entries; }
 };
 
@@ -54,6 +55,7 @@ class BlockedUnit {
   std::string& error() { return error_; }
   bool is_zip() const { return false; }
   bool is_dir_group() const { return false; }
+  bool is_disc() const { return true; }
   const std::vector<Entry>& entries() const { return empty_entries(); }
 
   uint64_t block_size = 0;
@@ -131,6 +133,9 @@ class ContentUnit {
   bool is_dir_group() const {
     return std::visit([](const auto& unit) { return unit.is_dir_group(); },
                       value_);
+  }
+  bool is_disc() const {
+    return std::visit([](const auto& unit) { return unit.is_disc(); }, value_);
   }
   const std::vector<Entry>& entries() const {
     return std::visit([](const auto& unit) -> const std::vector<Entry>& {

@@ -34,6 +34,7 @@ struct Unit {
   std::string relative;
   bool is_zip = false;
   bool is_dir_group = false;
+  bool is_disc = false;  // read-only disc image, not a cartridge fix source
   std::string set_name;
   std::vector<Entry> entries;
   std::string error;
