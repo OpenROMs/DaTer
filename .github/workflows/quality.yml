@@ -1,0 +1,39 @@
+name: Quality Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpp-checks:
+    name: C++17 checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDATER_WERROR=ON
+
+      - name: Build
+        run: cmake --build build --parallel --config Release
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C Release
+
+      - name: CLI acceptance (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./build/dater --dat tests/fixtures/sample.dat \
+            --folder tests/fixtures/roms --json > report.json
+          python3 -c "import json; d=json.load(open('report.json')); assert d['stats']['total'] == 5; assert d['stats']['correct'] == 2"

@@ -1,0 +1,219 @@
+# DaTer
+
+DaTer is a modern, cross-platform ROM auditor and organizer. It reads DAT
+files (Logiqx XML or legacy ClrMamePro text), scans a folder of ROMs and ZIP
+archives, and tells you which sets are correct, misnamed, corrupt, or missing —
+without the Windows-only baggage of clrmamepro or the .NET runtime that
+RomVault requires.
+
+DaTer is part of the [OpenROM](https://github.com/M5Devs/OpenROM) family and
+follows the same philosophy: a small, self-contained C++17 core with no
+third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
+
+- **License:** GPL-3.0-only
+- **Language:** C++17
+- **Version:** 0.1.0
+
+## Features
+
+- **Logiqx XML DATs** (No-Intro, Redump, TOSEC, MAME) parsed with a streaming
+  scanner. The document is never loaded into memory as a DOM, so multi-hundred
+  megabyte MAME DATs stay cheap.
+- **ClrMamePro `.dat` files** parsed by a small tokenizer into the same
+  `Dat`/`Game`/`Rom` model.
+- **ZIP-aware scanning.** CRC32 and uncompressed size are read straight from
+  the ZIP central directory; entries are never extracted to disk. MD5/SHA1 are
+  computed by streaming decompression through the hash objects.
+- **Hand-written hashing.** CRC32, MD5, and SHA1 are implemented in
+  `src/hash.cpp` with no OpenSSL, Botan, or other crypto dependency.
+- **Parallel by default.** A `std::thread` pool sized to
+  `hardware_concurrency()` hashes files and matches sets concurrently.
+- **Four audit statuses:** Correct, Misnamed, Bad, Missing — plus unknown files.
+- **Human table and `--json` output.**
+- **Safe renaming** for misnamed sets (`--rename` to preview, `--fix` to apply).
+- **C ABI** in `include/dater.h` so a future GUI or FFI layer can use the same
+  engine.
+
+## Build
+
+Requirements: CMake ≥ 3.16, a C++17 compiler, and (for tests) network access
+the first time CMake fetches the Catch2 single header.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+The CLI is written to `build/dater` (`build/dater.exe` on Windows). Both a
+static library (`libdater_static.a`) and a shared library (`libdater.so` /
+`dater.dll`) are built.
+
+On Linux and macOS the repository root also contains a `./dater` convenience
+launcher that runs `build/dater`, so the commands below work from the checkout
+root.
+
+## Usage
+
+```bash
+# Human-readable audit
+./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms
+
+# Machine-readable audit
+./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --json
+
+# Also verify against MD5/SHA1 when the DAT provides them
+./build/dater --dat no-intro.xml --folder /roms --sha1 --md5 --threads 8
+
+# Preview renames for misnamed sets, then apply them
+./build/dater --dat no-intro.xml --folder /roms --rename
+./build/dater --dat no-intro.xml --folder /roms --fix
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--dat <file>` | Logiqx XML or ClrMamePro DAT file (required) |
+| `--folder <dir>` | Folder containing ROMs and ZIP archives (required) |
+| `--json` | Emit the audit report as JSON |
+| `--threads <n>` | Worker threads (default: one per CPU core) |
+| `--md5` | Compute MD5 and use it when the DAT has MD5 values |
+| `--sha1` | Compute SHA1 and use it when the DAT has SHA1 values |
+| `--no-recursive` | Scan only the top-level folder |
+| `--rename` | Print the renames that would fix misnamed sets |
+| `--fix` | Apply those renames |
+| `-h`, `--help` | Show help |
+| `-V`, `--version` | Show the version |
+
+### Statuses
+
+| Status | Meaning |
+|--------|---------|
+| `correct` | Every ROM in the set matched its checksum and the set name matches the DAT. |
+| `misnamed` | Every ROM matched, but the file/archive/directory name differs from the DAT name. |
+| `bad` | A file with the expected set name exists, but at least one checksum differs. |
+| `missing` | No file matched the checksums and no file carries the expected name. |
+
+Files that match no DAT entry are listed under `unknown` (and in the text
+report after the summary).
+
+### JSON output
+
+```json
+{
+  "tool": "dater",
+  "version": "0.1.0",
+  "dat": {
+    "path": "tests/fixtures/sample.dat",
+    "name": "Sample DAT",
+    "description": "DaTer fixture DAT & audit sample",
+    "version": "1.0"
+  },
+  "folder": "tests/fixtures/roms",
+  "options": { "md5": false, "sha1": false, "threads": 4 },
+  "stats": {
+    "total": 5,
+    "correct": 2,
+    "misnamed": 1,
+    "bad": 1,
+    "missing": 1,
+    "unknown": 0
+  },
+  "games": [
+    {
+      "name": "Game B",
+      "description": "Game B",
+      "status": "misnamed",
+      "detail": "checksums match; found as \"Misnamed Set\", rename to \"Game B.bin\"",
+      "matched_path": "tests/fixtures/roms/Misnamed Set.bin",
+      "matched_name": "Misnamed Set",
+      "suggested_name": "Game B.bin",
+      "roms": [
+        {
+          "name": "Game B.bin",
+          "size": 20,
+          "found": true,
+          "expected_crc": "e06bb6dd",
+          "expected_md5": "d21c84d7a7ddcb974434ef70b563c411",
+          "expected_sha1": "45e189245182dd7f9916f59fd13d3b9c77920344",
+          "actual_name": "Misnamed Set.bin",
+          "actual_crc": "e06bb6dd",
+          "actual_md5": null,
+          "actual_sha1": null
+        }
+      ]
+    }
+  ],
+  "unknown": []
+}
+```
+
+## Architecture
+
+| Path | Purpose |
+|------|---------|
+| `include/dater.h` | Public C ABI (`dater_audit_json`, `dater_version`, …). |
+| `src/xml.{h,cpp}` | Streaming XML scanner (`on_start` / `on_end` / `on_text`) with entity decoding, CDATA, comments and DOCTYPE handling. |
+| `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1. |
+| `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streaming entry hashing, backed by vendored miniz. |
+| `src/dat_parser.{h,cpp}` | Shared `Dat` / `Game` / `Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing. |
+| `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
+| `src/c_api.cpp` | C ABI implementation over the auditor. |
+| `src/cli.cpp` | `dater` command-line front end. |
+| `third_party/miniz/` | Vendored miniz (zlib license). |
+| `third_party/nlohmann/` | Vendored nlohmann/json single header (MIT). |
+| `tests/` | Catch2 tests and fixture DATs/ROMs. |
+
+### Design notes
+
+- **Streaming XML.** `xml::scan_file` keeps a bounded sliding window and emits
+  SAX-style callbacks. `dat_parser` keeps only the current game, not the whole
+  document.
+- **ZIP without extraction.** `zip_list_meta` reads CRC32 and size from the
+  central directory. `zip_hash_entries` decompresses each entry through a
+  callback that feeds CRC32/MD5/SHA1, so no entry is buffered in memory.
+- **Parallel pipeline.** Units (files, archives, or directories) are hashed on
+  a thread pool, then games are matched on the same pool. Results are written
+  to pre-sized slots, so output order is deterministic.
+- **Set units.** A `.zip` is one set. A loose file at the top level is one set.
+  Loose files inside a subdirectory are grouped into one directory-based set,
+  matching the clrmamepro convention for multi-file sets.
+- **Rename safety.** Targets are reduced to a single filename (path separators
+  are replaced), existing targets are never overwritten, and a dry run is the
+  default (`--rename`), with `--fix` required to touch the filesystem.
+
+## DAT support
+
+- **Logiqx XML:** `<datafile>` / `<header>` / `<game>` or `<machine>` /
+  `<rom>`, with `size`, `crc`, `md5`, and `sha1` attributes. Entities, numeric
+  character references, CDATA, comments and DOCTYPEs are handled.
+- **ClrMamePro text:** `clrmamepro (...)`, `game (...)`, nested `rom (...)`
+  blocks, quoted or bare values, and `#` comments.
+
+## Testing
+
+The suite covers:
+
+- XML edge cases: entities, numeric references, self-closing tags, comments,
+  CDATA, DOCTYPE, single-quoted attributes, unterminated markup.
+- CRC32/MD5/SHA1 known vectors, incremental vs one-shot hashing, file hashing.
+- ZIP central-directory reading, streamed entry hashing, invalid archives.
+- Both DAT parsers, format detection, checksum normalisation.
+- End-to-end audits of the fixture DAT against the fixture ROM folder,
+  including Correct/Misnamed/Bad/Missing classification, MD5/SHA1 mode,
+  directory-based sets, rename/fix, non-recursive scanning, and the C ABI.
+
+## Roadmap
+
+Not in 0.1.0, deliberately:
+
+- GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
+- Rebuilding or repacking ZIPs.
+- DAT downloading and auto-update.
+- 7z/RAR support (ZIP only for now).
+
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE). Vendored third-party code keeps its own
+license in `third_party/*/`.
