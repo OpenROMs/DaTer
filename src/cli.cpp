@@ -1,0 +1,167 @@
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "auditor.h"
+#include "dater.h"
+
+namespace {
+
+struct CliOptions {
+  std::string dat;
+  std::string folder;
+  bool json = false;
+  bool md5 = false;
+  bool sha1 = false;
+  bool rename = false;
+  bool fix = false;
+  bool recursive = true;
+  bool help = false;
+  bool version = false;
+  unsigned threads = 0;
+};
+
+void print_usage(std::ostream& out) {
+  out << "DaTer " << DATER_VERSION << " - cross-platform ROM auditor\n\n"
+      << "Usage:\n"
+      << "  dater --dat <file> --folder <dir> [options]\n\n"
+      << "Options:\n"
+      << "  --dat <file>       Logiqx XML or ClrMamePro DAT file\n"
+      << "  --folder <dir>     Folder containing ROMs and ZIP archives\n"
+      << "  --json             Emit the audit report as JSON\n"
+      << "  --threads <n>      Worker threads (default: CPU cores)\n"
+      << "  --md5              Also compute MD5 (used when the DAT has MD5)\n"
+      << "  --sha1             Also compute SHA1 (used when the DAT has SHA1)\n"
+      << "  --no-recursive     Scan only the top-level folder\n"
+      << "  --rename           Show renames for misnamed sets\n"
+      << "  --fix              Apply those renames\n"
+      << "  -h, --help         Show this help\n"
+      << "  -V, --version      Show the version\n\n"
+      << "Statuses: CORRECT, MISNAMED (checksums match, name differs),\n"
+      << "          BAD (name matches, checksums differ), MISSING.\n";
+}
+
+bool parse_threads(const std::string& text, unsigned& value) {
+  char* end = nullptr;
+  const unsigned long parsed = std::strtoul(text.c_str(), &end, 10);
+  if (text.empty() || end == nullptr || *end != '\0' || parsed > 1024) {
+    return false;
+  }
+  value = static_cast<unsigned>(parsed);
+  return true;
+}
+
+bool parse_args(int argc, char** argv, CliOptions& options, std::string& error) {
+  auto need_value = [&](int& index, const std::string& name,
+                        std::string& out) -> bool {
+    if (index + 1 >= argc) {
+      error = "Missing value for " + name;
+      return false;
+    }
+    out = argv[++index];
+    return true;
+  };
+
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg == "-h" || arg == "--help") {
+      options.help = true;
+    } else if (arg == "-V" || arg == "--version") {
+      options.version = true;
+    } else if (arg == "--json") {
+      options.json = true;
+    } else if (arg == "--md5") {
+      options.md5 = true;
+    } else if (arg == "--sha1") {
+      options.sha1 = true;
+    } else if (arg == "--rename") {
+      options.rename = true;
+    } else if (arg == "--fix") {
+      options.fix = true;
+      options.rename = true;
+    } else if (arg == "--no-recursive") {
+      options.recursive = false;
+    } else if (arg == "--dat") {
+      if (!need_value(i, arg, options.dat)) return false;
+    } else if (arg.rfind("--dat=", 0) == 0) {
+      options.dat = arg.substr(6);
+    } else if (arg == "--folder") {
+      if (!need_value(i, arg, options.folder)) return false;
+    } else if (arg.rfind("--folder=", 0) == 0) {
+      options.folder = arg.substr(9);
+    } else if (arg == "--threads") {
+      std::string value;
+      if (!need_value(i, arg, value)) return false;
+      if (!parse_threads(value, options.threads)) {
+        error = "Invalid --threads value: " + value;
+        return false;
+      }
+    } else if (arg.rfind("--threads=", 0) == 0) {
+      if (!parse_threads(arg.substr(10), options.threads)) {
+        error = "Invalid --threads value: " + arg.substr(10);
+        return false;
+      }
+    } else {
+      error = "Unknown option: " + arg;
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  CliOptions cli;
+  std::string error;
+  if (!parse_args(argc, argv, cli, error)) {
+    std::cerr << "Error: " << error << "\n\n";
+    print_usage(std::cerr);
+    return 2;
+  }
+  if (cli.help) {
+    print_usage(std::cout);
+    return 0;
+  }
+  if (cli.version) {
+    std::cout << "DaTer " << DATER_VERSION << "\n";
+    return 0;
+  }
+  if (cli.dat.empty() || cli.folder.empty()) {
+    std::cerr << "Error: --dat and --folder are required\n\n";
+    print_usage(std::cerr);
+    return 2;
+  }
+
+  dater::AuditOptions options;
+  options.hash_md5 = cli.md5;
+  options.hash_sha1 = cli.sha1;
+  options.recursive = cli.recursive;
+  options.threads = cli.threads;
+
+  dater::AuditReport report;
+  if (!dater::audit(cli.dat, cli.folder, options, report, error)) {
+    std::cerr << "Error: " << error << "\n";
+    return 1;
+  }
+
+  if (cli.rename) {
+    std::vector<std::string> log;
+    std::string rename_error;
+    if (!dater::rename_misnamed(report, cli.fix, log, rename_error)) {
+      for (const auto& line : log) std::cerr << line << "\n";
+      std::cerr << "Error: " << rename_error << "\n";
+      return 1;
+    }
+    for (const auto& line : log) std::cerr << line << "\n";
+    if (!log.empty()) std::cerr << "\n";
+  }
+
+  if (cli.json) {
+    std::cout << dater::render_json(report);
+  } else {
+    std::cout << dater::render_text(report);
+  }
+  return 0;
+}

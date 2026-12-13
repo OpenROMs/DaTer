@@ -1,0 +1,704 @@
+#include "auditor.h"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <deque>
+#include <filesystem>
+#include <functional>
+#include <iomanip>
+#include <map>
+#include <mutex>
+#include <queue>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "common.h"
+#include "dater.h"
+#include "hash.h"
+#include "nlohmann/json.hpp"
+#include "zip.h"
+
+namespace dater {
+namespace {
+
+namespace fs = std::filesystem;
+
+class ThreadPool {
+ public:
+  explicit ThreadPool(unsigned count) {
+    for (unsigned i = 0; i < count; ++i) {
+      workers_.emplace_back([this] { run(); });
+    }
+  }
+
+  ~ThreadPool() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+    }
+    wake_.notify_all();
+    for (auto& worker : workers_) {
+      if (worker.joinable()) worker.join();
+    }
+  }
+
+  ThreadPool(const ThreadPool&) = delete;
+  ThreadPool& operator=(const ThreadPool&) = delete;
+
+  void submit(std::function<void()> task) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      tasks_.push_back(std::move(task));
+      ++pending_;
+    }
+    wake_.notify_one();
+  }
+
+  void wait() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    idle_.wait(lock, [this] { return pending_ == 0; });
+  }
+
+ private:
+  void run() {
+    while (true) {
+      std::function<void()> task;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        wake_.wait(lock, [this] { return stop_ || !tasks_.empty(); });
+        if (tasks_.empty()) {
+          if (stop_) return;
+          continue;
+        }
+        task = std::move(tasks_.front());
+        tasks_.pop_front();
+      }
+      try {
+        task();
+      } catch (...) {
+        // A failing task must not take down the worker; the owning unit
+        // records its own error string.
+      }
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        --pending_;
+        if (pending_ == 0) idle_.notify_all();
+      }
+    }
+  }
+
+  std::vector<std::thread> workers_;
+  std::deque<std::function<void()>> tasks_;
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  std::condition_variable idle_;
+  size_t pending_ = 0;
+  bool stop_ = false;
+};
+
+struct Entry {
+  std::string name;
+  uint64_t size = 0;
+  uint32_t crc = 0;
+  std::string md5;
+  std::string sha1;
+};
+
+struct Unit {
+  std::string path;
+  std::string relative;
+  bool is_zip = false;
+  bool is_dir_group = false;
+  std::string set_name;
+  std::vector<Entry> entries;
+  std::string error;
+};
+
+enum class KeyKind { Crc, Md5, Sha1 };
+
+bool names_equal(const std::string& a, const std::string& b) {
+  return lower_ascii(trim(a)) == lower_ascii(trim(b));
+}
+
+std::string entry_key(const Entry& entry, KeyKind kind) {
+  switch (kind) {
+    case KeyKind::Md5: return entry.md5;
+    case KeyKind::Sha1: return entry.sha1;
+    case KeyKind::Crc: break;
+  }
+  return crc32_hex(entry.crc);
+}
+
+std::string rom_key(const Rom& rom, KeyKind kind) {
+  switch (kind) {
+    case KeyKind::Md5: return rom.md5;
+    case KeyKind::Sha1: return rom.sha1;
+    case KeyKind::Crc: break;
+  }
+  return rom.crc;
+}
+
+bool select_key(const Game& game, const AuditOptions& options, KeyKind& kind) {
+  if (game.roms.empty()) return false;
+  bool all_sha1 = options.hash_sha1;
+  bool all_md5 = options.hash_md5;
+  bool all_crc = true;
+  for (const auto& rom : game.roms) {
+    if (rom.sha1.empty()) all_sha1 = false;
+    if (rom.md5.empty()) all_md5 = false;
+    if (rom.crc.empty()) all_crc = false;
+  }
+  if (all_sha1) {
+    kind = KeyKind::Sha1;
+    return true;
+  }
+  if (all_md5) {
+    kind = KeyKind::Md5;
+    return true;
+  }
+  if (all_crc) {
+    kind = KeyKind::Crc;
+    return true;
+  }
+  return false;
+}
+
+std::string base_name(const std::string& value) {
+  const size_t slash = value.find_last_of("/\\");
+  return slash == std::string::npos ? value : value.substr(slash + 1);
+}
+
+bool entry_matches(const Entry& entry, const Rom& rom, KeyKind kind) {
+  if (rom.has_size && entry.size != rom.size) return false;
+  return entry_key(entry, kind) == rom_key(rom, kind);
+}
+
+bool verify_unit(const Unit& unit, const Game& game, KeyKind kind,
+                 std::vector<RomMatch>& matches) {
+  std::vector<bool> used(unit.entries.size(), false);
+  matches.clear();
+  matches.resize(game.roms.size());
+  for (size_t i = 0; i < game.roms.size(); ++i) {
+    const Rom& rom = game.roms[i];
+    RomMatch& match = matches[i];
+    match.expected = rom;
+    for (size_t j = 0; j < unit.entries.size(); ++j) {
+      if (used[j]) continue;
+      if (!entry_matches(unit.entries[j], rom, kind)) continue;
+      used[j] = true;
+      match.found = true;
+      match.actual_name = unit.entries[j].name;
+      match.actual_size = unit.entries[j].size;
+      match.actual_crc = crc32_hex(unit.entries[j].crc);
+      match.actual_md5 = unit.entries[j].md5;
+      match.actual_sha1 = unit.entries[j].sha1;
+      break;
+    }
+    if (!match.found) return false;
+  }
+  return true;
+}
+
+bool unit_name_matches(const Unit& unit, const Game& game) {
+  if (names_equal(unit.set_name, game.name)) return true;
+  if (!unit.is_zip && !unit.is_dir_group && unit.entries.size() == 1 &&
+      !game.roms.empty()) {
+    return names_equal(base_name(unit.entries[0].name), base_name(game.roms[0].name));
+  }
+  return false;
+}
+
+std::string safe_filename(std::string name) {
+  for (char& c : name) {
+    if (c == '/' || c == '\\') c = '_';
+  }
+  if (name == "." || name == "..") name.insert(name.begin(), '_');
+  return name;
+}
+
+std::string suggested_target(const Unit& unit, const Game& game) {
+  if (unit.is_zip) return safe_filename(game.name) + ".zip";
+  if (unit.is_dir_group) return safe_filename(game.name);
+  if (!game.roms.empty() && !game.roms[0].name.empty()) {
+    return safe_filename(base_name(game.roms[0].name));
+  }
+  return safe_filename(game.name) + extension_lower(from_utf8(unit.path));
+}
+
+void describe_mismatch(const Unit& unit, const Game& game,
+                       std::vector<RomMatch>& matches) {
+  matches.clear();
+  matches.resize(game.roms.size());
+  for (size_t i = 0; i < game.roms.size(); ++i) {
+    RomMatch& match = matches[i];
+    match.expected = game.roms[i];
+    const Entry* candidate = nullptr;
+    for (const auto& entry : unit.entries) {
+      if (names_equal(base_name(entry.name), base_name(game.roms[i].name))) {
+        candidate = &entry;
+        break;
+      }
+    }
+    if (candidate == nullptr && unit.entries.size() == 1) {
+      candidate = &unit.entries.front();
+    }
+    if (candidate == nullptr && unit.entries.empty()) continue;
+    if (candidate != nullptr) {
+      match.actual_name = candidate->name;
+      match.actual_size = candidate->size;
+      match.actual_crc = crc32_hex(candidate->crc);
+      match.actual_md5 = candidate->md5;
+      match.actual_sha1 = candidate->sha1;
+    }
+  }
+}
+
+std::string mismatch_detail(const std::vector<RomMatch>& matches) {
+  for (const auto& match : matches) {
+    if (match.expected.crc.empty()) continue;
+    const std::string actual = match.actual_crc.empty() ? "(missing)" : match.actual_crc;
+    if (actual != match.expected.crc) {
+      return "\"" + base_name(match.expected.name) + "\" expected crc " +
+             match.expected.crc + ", found " + actual;
+    }
+  }
+  return "checksum mismatch";
+}
+
+struct Index {
+  std::unordered_map<std::string, std::vector<size_t>> crc;
+  std::unordered_map<std::string, std::vector<size_t>> md5;
+  std::unordered_map<std::string, std::vector<size_t>> sha1;
+
+  void add(const Unit& unit, size_t unit_index) {
+    for (const auto& entry : unit.entries) {
+      crc[crc32_hex(entry.crc)].push_back(unit_index);
+      if (!entry.md5.empty()) md5[entry.md5].push_back(unit_index);
+      if (!entry.sha1.empty()) sha1[entry.sha1].push_back(unit_index);
+    }
+  }
+
+  const std::vector<size_t>* lookup(const std::string& key, KeyKind kind) const {
+    const auto& table = kind == KeyKind::Md5 ? md5 : (kind == KeyKind::Sha1 ? sha1 : crc);
+    const auto found = table.find(key);
+    return found == table.end() ? nullptr : &found->second;
+  }
+};
+
+bool collect_units(const fs::path& root, bool recursive, std::vector<Unit>& units,
+                   std::string& error) {
+  std::error_code ec;
+  if (!fs::is_directory(root, ec)) {
+    error = "ROM folder not found: " + to_utf8(root);
+    return false;
+  }
+
+  std::vector<fs::path> files;
+  if (recursive) {
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+         it != end; it.increment(ec)) {
+      if (ec) {
+        ec.clear();
+        continue;
+      }
+      if (it->is_regular_file(ec)) files.push_back(it->path());
+    }
+  } else {
+    for (fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+         it != end; it.increment(ec)) {
+      if (ec) {
+        ec.clear();
+        continue;
+      }
+      if (it->is_regular_file(ec)) files.push_back(it->path());
+    }
+  }
+
+  std::map<std::string, std::vector<fs::path>> directory_groups;
+  for (const auto& file : files) {
+    const std::string ext = extension_lower(file);
+    if (ext == ".zip") {
+      Unit unit;
+      unit.path = to_utf8(file);
+      unit.relative = to_utf8(fs::relative(file, root, ec));
+      unit.is_zip = true;
+      unit.set_name = stem(file);
+      units.push_back(std::move(unit));
+      continue;
+    }
+    fs::path parent = file.parent_path();
+    if (parent == root) {
+      Unit unit;
+      unit.path = to_utf8(file);
+      unit.relative = to_utf8(fs::relative(file, root, ec));
+      unit.set_name = stem(file);
+      Entry entry;
+      entry.name = basename(file);
+      unit.entries.push_back(std::move(entry));
+      units.push_back(std::move(unit));
+    } else {
+      directory_groups[to_utf8(fs::relative(parent, root, ec))].push_back(file);
+    }
+  }
+
+  for (auto& group : directory_groups) {
+    Unit unit;
+    const fs::path directory = root / from_utf8(group.first);
+    unit.path = to_utf8(directory);
+    unit.relative = group.first;
+    unit.is_dir_group = true;
+    unit.set_name = to_utf8(directory.filename());
+    for (const auto& file : group.second) {
+      Entry entry;
+      entry.name = basename(file);
+      unit.entries.push_back(std::move(entry));
+    }
+    units.push_back(std::move(unit));
+  }
+
+  // Keep output deterministic regardless of directory iteration order.
+  std::sort(units.begin(), units.end(), [](const Unit& a, const Unit& b) {
+    return a.relative < b.relative;
+  });
+  return true;
+}
+
+void hash_unit(Unit& unit, const AuditOptions& options) {
+  if (unit.is_zip) {
+    std::vector<ZipEntryMeta> meta;
+    std::string error;
+    if (!zip_list_meta(unit.path, meta, error)) {
+      unit.error = error;
+      return;
+    }
+    unit.entries.clear();
+    for (const auto& item : meta) {
+      if (item.is_dir) continue;
+      Entry entry;
+      entry.name = item.name;
+      entry.size = item.size;
+      entry.crc = item.crc;
+      unit.entries.push_back(std::move(entry));
+    }
+    if ((options.hash_md5 || options.hash_sha1) &&
+        !zip_hash_entries(unit.path, meta, options.hash_md5, options.hash_sha1,
+                          error)) {
+      unit.error = error;
+      return;
+    }
+    if (options.hash_md5 || options.hash_sha1) {
+      size_t index = 0;
+      for (const auto& item : meta) {
+        if (item.is_dir) continue;
+        unit.entries[index].md5 = item.md5;
+        unit.entries[index].sha1 = item.sha1;
+        ++index;
+      }
+    }
+    return;
+  }
+
+  for (auto& entry : unit.entries) {
+    const fs::path path = unit.is_dir_group
+                              ? from_utf8(unit.path) / from_utf8(entry.name)
+                              : from_utf8(unit.path);
+    FileHashes hashes;
+    std::string error;
+    if (!hash_file(to_utf8(path), options.hash_md5, options.hash_sha1, hashes,
+                   error)) {
+      unit.error = error;
+      return;
+    }
+    entry.size = hashes.size;
+    entry.crc = hashes.crc;
+    entry.md5 = hashes.md5;
+    entry.sha1 = hashes.sha1;
+  }
+}
+
+void match_game(const Game& game, const AuditOptions& options, const Index& index,
+                const std::vector<Unit>& units,
+                std::vector<std::atomic<bool>>& used, GameResult& result) {
+  result = GameResult{};
+  result.game = game;
+
+  KeyKind kind = KeyKind::Crc;
+  if (!select_key(game, options, kind)) {
+    result.status = SetStatus::Missing;
+    result.detail = game.roms.empty() ? "DAT entry has no ROMs"
+                                      : "no usable checksum in DAT entry";
+    return;
+  }
+
+  const Rom& anchor = game.roms.front();
+  const auto* candidates = index.lookup(rom_key(anchor, kind), kind);
+  if (candidates != nullptr) {
+    for (size_t unit_index : *candidates) {
+      const Unit& unit = units[unit_index];
+      if (!unit.error.empty()) continue;
+      std::vector<RomMatch> matches;
+      if (!verify_unit(unit, game, kind, matches)) continue;
+      used[unit_index].store(true);
+      result.roms = std::move(matches);
+      result.matched_path = unit.path;
+      result.matched_name = unit.set_name;
+      if (unit_name_matches(unit, game)) {
+        result.status = SetStatus::Correct;
+        result.detail = unit.is_zip ? "archive matches" : "file matches";
+      } else {
+        result.status = SetStatus::Misnamed;
+        result.suggested_name = suggested_target(unit, game);
+        result.detail = "checksums match; found as \"" + unit.set_name + "\"";
+        if (!result.suggested_name.empty()) {
+          result.detail += ", rename to \"" + result.suggested_name + "\"";
+        }
+      }
+      return;
+    }
+  }
+
+  for (size_t unit_index = 0; unit_index < units.size(); ++unit_index) {
+    const Unit& unit = units[unit_index];
+    if (!unit.error.empty()) continue;
+    if (!unit_name_matches(unit, game)) continue;
+    used[unit_index].store(true);
+    result.status = SetStatus::Bad;
+    result.matched_path = unit.path;
+    result.matched_name = unit.set_name;
+    describe_mismatch(unit, game, result.roms);
+    result.detail = mismatch_detail(result.roms);
+    return;
+  }
+
+  result.status = SetStatus::Missing;
+  result.detail = "no matching file found";
+  result.roms.resize(game.roms.size());
+  for (size_t i = 0; i < game.roms.size(); ++i) result.roms[i].expected = game.roms[i];
+}
+
+unsigned resolve_threads(unsigned requested) {
+  if (requested > 0) return requested;
+  const unsigned detected = std::thread::hardware_concurrency();
+  return detected == 0 ? 1 : detected;
+}
+
+}  // namespace
+
+const char* status_name(SetStatus status) {
+  switch (status) {
+    case SetStatus::Correct: return "correct";
+    case SetStatus::Misnamed: return "misnamed";
+    case SetStatus::Bad: return "bad";
+    case SetStatus::Missing: return "missing";
+  }
+  return "unknown";
+}
+
+const char* status_label(SetStatus status) {
+  switch (status) {
+    case SetStatus::Correct: return "CORRECT";
+    case SetStatus::Misnamed: return "MISNAMED";
+    case SetStatus::Bad: return "BAD";
+    case SetStatus::Missing: return "MISSING";
+  }
+  return "UNKNOWN";
+}
+
+bool audit(const std::string& dat_path, const std::string& folder,
+           const AuditOptions& options, AuditReport& report,
+           std::string& error) {
+  error.clear();
+  report = AuditReport{};
+  report.folder = folder;
+  report.options = options;
+  if (!parse_dat_file(dat_path, report.dat, error)) return false;
+
+  const fs::path root = from_utf8(folder);
+  std::vector<Unit> units;
+  if (!collect_units(root, options.recursive, units, error)) return false;
+
+  const unsigned threads = resolve_threads(options.threads);
+  report.threads_used = threads;
+  {
+    ThreadPool pool(threads);
+    for (auto& unit : units) {
+      pool.submit([&unit, &options] { hash_unit(unit, options); });
+    }
+    pool.wait();
+  }
+
+  Index index;
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (units[i].error.empty()) index.add(units[i], i);
+  }
+
+  std::vector<std::atomic<bool>> used(units.size());
+  for (auto& flag : used) flag.store(false);
+
+  report.games.resize(report.dat.games.size());
+  {
+    ThreadPool pool(threads);
+    for (size_t i = 0; i < report.dat.games.size(); ++i) {
+      pool.submit([&, i] {
+        match_game(report.dat.games[i], options, index, units, used,
+                   report.games[i]);
+      });
+    }
+    pool.wait();
+  }
+
+  for (const auto& result : report.games) {
+    switch (result.status) {
+      case SetStatus::Correct: ++report.correct; break;
+      case SetStatus::Misnamed: ++report.misnamed; break;
+      case SetStatus::Bad: ++report.bad; break;
+      case SetStatus::Missing: ++report.missing; break;
+    }
+  }
+
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (used[i].load()) continue;
+    report.unknown_paths.push_back(units[i].relative);
+  }
+  std::sort(report.unknown_paths.begin(), report.unknown_paths.end());
+  return true;
+}
+
+std::string render_text(const AuditReport& report) {
+  std::ostringstream out;
+  out << "DaTer " << DATER_VERSION << " - DAT audit\n";
+  out << "DAT:    " << report.dat.path;
+  if (!report.dat.name.empty()) {
+    out << " (" << report.dat.name;
+    if (!report.dat.version.empty()) out << " v" << report.dat.version;
+    out << ")";
+  }
+  out << "\n";
+  out << "Folder: " << report.folder << "\n";
+  out << "Threads: " << report.threads_used << "  md5: "
+      << (report.options.hash_md5 ? "on" : "off") << "  sha1: "
+      << (report.options.hash_sha1 ? "on" : "off") << "\n\n";
+
+  size_t name_width = 3;
+  for (const auto& result : report.games) {
+    name_width = std::max(name_width, result.game.name.size());
+  }
+  name_width = std::min<size_t>(name_width, 40);
+
+  out << std::left << std::setw(10) << "STATUS" << std::setw(name_width + 2)
+      << "SET" << std::setw(7) << "FILES" << "DETAIL\n";
+  out << std::string(10 + name_width + 2 + 7, '-') << "\n";
+  for (const auto& result : report.games) {
+    std::string name = result.game.name;
+    if (name.size() > name_width) name = name.substr(0, name_width - 1) + "~";
+    out << std::left << std::setw(10) << status_label(result.status)
+        << std::setw(name_width + 2) << name << std::setw(7)
+        << result.game.roms.size() << result.detail << "\n";
+  }
+  out << "\nSummary: " << report.total() << " sets - " << report.correct
+      << " correct, " << report.misnamed << " misnamed, " << report.bad
+      << " bad, " << report.missing << " missing; " << report.unknown_paths.size()
+      << " unknown file(s)\n";
+  for (const auto& path : report.unknown_paths) {
+    out << "  unknown: " << path << "\n";
+  }
+  return out.str();
+}
+
+std::string render_json(const AuditReport& report) {
+  using nlohmann::json;
+  json root;
+  root["tool"] = "dater";
+  root["version"] = DATER_VERSION;
+  root["dat"] = {{"path", report.dat.path},
+                 {"name", report.dat.name},
+                 {"description", report.dat.description},
+                 {"version", report.dat.version}};
+  root["folder"] = report.folder;
+  root["options"] = {{"md5", report.options.hash_md5},
+                     {"sha1", report.options.hash_sha1},
+                     {"threads", report.threads_used}};
+  root["stats"] = {{"total", report.total()},
+                   {"correct", report.correct},
+                   {"misnamed", report.misnamed},
+                   {"bad", report.bad},
+                   {"missing", report.missing},
+                   {"unknown", report.unknown_paths.size()}};
+
+  json games = json::array();
+  for (const auto& result : report.games) {
+    json game = {{"name", result.game.name},
+                 {"description", result.game.description},
+                 {"status", status_name(result.status)},
+                 {"detail", result.detail}};
+    game["matched_path"] = result.matched_path.empty() ? json(nullptr)
+                                                       : json(result.matched_path);
+    game["matched_name"] = result.matched_name.empty() ? json(nullptr)
+                                                       : json(result.matched_name);
+    game["suggested_name"] = result.suggested_name.empty()
+                                 ? json(nullptr)
+                                 : json(result.suggested_name);
+    json roms = json::array();
+    for (const auto& match : result.roms) {
+      json rom = {{"name", match.expected.name},
+                  {"found", match.found},
+                  {"expected_crc", match.expected.crc},
+                  {"expected_md5", match.expected.md5},
+                  {"expected_sha1", match.expected.sha1}};
+      rom["size"] = match.expected.has_size ? json(match.expected.size)
+                                            : json(nullptr);
+      rom["actual_name"] = match.actual_name.empty() ? json(nullptr)
+                                                     : json(match.actual_name);
+      rom["actual_crc"] = match.actual_crc.empty() ? json(nullptr)
+                                                   : json(match.actual_crc);
+      rom["actual_md5"] = match.actual_md5.empty() ? json(nullptr)
+                                                   : json(match.actual_md5);
+      rom["actual_sha1"] = match.actual_sha1.empty() ? json(nullptr)
+                                                     : json(match.actual_sha1);
+      roms.push_back(std::move(rom));
+    }
+    game["roms"] = std::move(roms);
+    games.push_back(std::move(game));
+  }
+  root["games"] = std::move(games);
+  root["unknown"] = report.unknown_paths;
+  return root.dump(2) + "\n";
+}
+
+bool rename_misnamed(AuditReport& report, bool apply, std::vector<std::string>& log,
+                     std::string& error) {
+  bool ok = true;
+  for (auto& result : report.games) {
+    if (result.status != SetStatus::Misnamed) continue;
+    if (result.suggested_name.empty() || result.matched_path.empty()) continue;
+    const fs::path source = from_utf8(result.matched_path);
+    const fs::path target = source.parent_path() / from_utf8(result.suggested_name);
+    if (source == target) continue;
+    std::error_code ec;
+    if (fs::exists(target, ec)) {
+      log.push_back("skip: target already exists: " + to_utf8(target));
+      continue;
+    }
+    if (!apply) {
+      log.push_back("would rename: " + to_utf8(source) + " -> " + to_utf8(target));
+      continue;
+    }
+    fs::rename(source, target, ec);
+    if (ec) {
+      error = "Cannot rename " + to_utf8(source) + ": " + ec.message();
+      ok = false;
+      continue;
+    }
+    log.push_back("renamed: " + to_utf8(source) + " -> " + to_utf8(target));
+    result.matched_path = to_utf8(target);
+  }
+  return ok;
+}
+
+}  // namespace dater

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Convenience launcher: lets `./dater ...` work after an out-of-tree build.
+set -e
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+for candidate in \
+  "$here/build/dater" \
+  "$here/build/Release/dater" \
+  "$here/build/Debug/dater"; do
+  if [ -x "$candidate" ]; then
+    exec "$candidate" "$@"
+  fi
+done
+echo "dater: no built CLI found. Run: cmake -S . -B build && cmake --build build --parallel" >&2
+exit 127
