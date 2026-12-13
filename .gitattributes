@@ -3,3 +3,4 @@ tests/fixtures/roms/*.bin -text
 tests/fixtures/roms/*.zip -text
 tests/fixtures/discs/*.iso -text
 tests/fixtures/gamecube/*.iso -text
+tests/fixtures/chd/*.chd -text

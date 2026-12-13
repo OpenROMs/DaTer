@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dater VERSION 0.4.0 LANGUAGES C CXX)
+project(dater VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,7 @@ set(DATER_SOURCES
   src/zip.cpp
   src/zip_writer.cpp
   src/disc/gamecube.cpp
+  src/disc/chd.cpp
   src/dat_parser.cpp
   src/dedup.cpp
   src/auditor.cpp
@@ -111,6 +112,7 @@ if(DATER_BUILD_TESTS)
     tests/test_content_unit.cpp
     tests/test_zip_writer.cpp
     tests/test_gamecube.cpp
+    tests/test_chd.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -178,4 +180,12 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_gamecube_json PROPERTIES
     PASS_REGULAR_EXPRESSION "\"dedup_potential_bytes\"[ ]*:")
+
+  add_test(NAME dater_cli_chd_json
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/chd.dat
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/chd
+      --json)
+  set_tests_properties(dater_cli_chd_json PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"status\"[ ]*:[ ]*\"matched\"")
 endif()

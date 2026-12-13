@@ -554,6 +554,108 @@ void match_game(const Game& game, const AuditOptions& options, const Index& inde
   for (size_t i = 0; i < game.roms.size(); ++i) result.roms[i].expected = game.roms[i];
 }
 
+std::string chd_stem(const std::string& path) {
+  return lower_ascii(stem(from_utf8(path)));
+}
+
+std::string disk_key(const std::string& name) {
+  std::string value = lower_ascii(trim(name));
+  if (ends_with_icase(value, ".chd")) value.resize(value.size() - 4);
+  return value;
+}
+
+std::string disk_file_name(const std::string& name) {
+  std::string value = basename(from_utf8(trim(name)));
+  if (!ends_with_icase(value, ".chd")) value += ".chd";
+  return value;
+}
+
+ChdStatus chd_status_for(ChdReadResult result) {
+  switch (result) {
+    case ChdReadResult::NotChd: return ChdStatus::NotChd;
+    case ChdReadResult::Truncated: return ChdStatus::Truncated;
+    case ChdReadResult::UnsupportedVersion: return ChdStatus::UnsupportedVersion;
+    case ChdReadResult::IoError: return ChdStatus::IoError;
+    case ChdReadResult::Ok: break;
+  }
+  return ChdStatus::Unmatched;
+}
+
+std::vector<ChdFileInfo> inspect_chd_files(
+    const std::vector<std::string>& disc_paths, const fs::path& root,
+    const Dat& dat) {
+  struct DiskRef {
+    const Game* game = nullptr;
+    const Disk* disk = nullptr;
+  };
+  std::unordered_map<std::string, std::vector<DiskRef>> by_sha1;
+  std::unordered_map<std::string, std::vector<DiskRef>> by_name;
+  for (const Game& game : dat.games) {
+    for (const Disk& disk : game.disks) {
+      const DiskRef ref{&game, &disk};
+      if (!disk.sha1.empty()) by_sha1[lower_ascii(disk.sha1)].push_back(ref);
+      const std::string key = disk_key(disk.name);
+      if (!key.empty()) by_name[key].push_back(ref);
+    }
+  }
+
+  auto choose = [](const std::vector<DiskRef>& refs,
+                   const std::string& file_stem) -> const DiskRef* {
+    if (refs.empty()) return nullptr;
+    for (const DiskRef& ref : refs) {
+      if (disk_key(ref.disk->name) == file_stem) return &ref;
+    }
+    return &refs.front();
+  };
+
+  std::vector<ChdFileInfo> out;
+  for (const std::string& relative : disc_paths) {
+    if (!ends_with_icase(relative, ".chd")) continue;
+    ChdFileInfo info;
+    info.relative = relative;
+    info.path = to_utf8(root / from_utf8(relative));
+    ChdHeader header;
+    const ChdReadResult result = read_chd_header(info.path, header, info.error);
+    info.version = header.version;
+    info.header_length = header.header_length;
+    info.sha1 = header.sha1;
+    info.status = chd_status_for(result);
+    if (result != ChdReadResult::Ok) {
+      out.push_back(std::move(info));
+      continue;
+    }
+
+    const std::string file_stem = chd_stem(relative);
+    const auto sha = by_sha1.find(lower_ascii(info.sha1));
+    if (sha != by_sha1.end()) {
+      const DiskRef* ref = choose(sha->second, file_stem);
+      if (ref != nullptr) {
+        info.matched_game = ref->game->name;
+        info.matched_name = basename(from_utf8(relative));
+        if (disk_key(ref->disk->name) == file_stem) {
+          info.status = ChdStatus::Matched;
+        } else {
+          info.status = ChdStatus::Misnamed;
+          info.suggested_name = disk_file_name(ref->disk->name);
+        }
+      }
+    } else {
+      const auto byName = by_name.find(file_stem);
+      if (byName != by_name.end()) {
+        const DiskRef* ref = choose(byName->second, file_stem);
+        if (ref != nullptr) {
+          info.status = ChdStatus::Mismatched;
+          info.expected_sha1 = ref->disk->sha1;
+          info.matched_game = ref->game->name;
+          info.matched_name = basename(from_utf8(relative));
+        }
+      }
+    }
+    out.push_back(std::move(info));
+  }
+  return out;
+}
+
 unsigned resolve_threads(unsigned requested) {
   if (requested > 0) return requested;
   const unsigned detected = std::thread::hardware_concurrency();
@@ -580,6 +682,20 @@ const char* status_label(SetStatus status) {
     case SetStatus::Missing: return "MISSING";
   }
   return "UNKNOWN";
+}
+
+const char* chd_status_name(ChdStatus status) {
+  switch (status) {
+    case ChdStatus::Matched: return "matched";
+    case ChdStatus::Misnamed: return "misnamed";
+    case ChdStatus::Mismatched: return "mismatched";
+    case ChdStatus::Unmatched: return "unmatched";
+    case ChdStatus::UnsupportedVersion: return "unsupported_version";
+    case ChdStatus::NotChd: return "not_chd";
+    case ChdStatus::Truncated: return "truncated";
+    case ChdStatus::IoError: return "io_error";
+  }
+  return "io_error";
 }
 
 bool audit(const std::string& dat_path, const std::string& folder,
@@ -619,13 +735,22 @@ bool audit(const std::string& dat_path, const std::string& folder,
   std::vector<std::atomic<bool>> used(units.size());
   for (auto& flag : used) flag.store(false);
 
-  report.games.resize(report.dat.games.size());
+  // Disk-only DAT entries are handled by the CHD section; matching them as
+  // ROM sets would report every MAME disk as a missing cartridge set.
+  std::vector<size_t> game_indices;
+  for (size_t i = 0; i < report.dat.games.size(); ++i) {
+    const Game& game = report.dat.games[i];
+    if (game.roms.empty() && !game.disks.empty()) continue;
+    game_indices.push_back(i);
+  }
+  report.games.resize(game_indices.size());
   {
     ThreadPool pool(threads);
-    for (size_t i = 0; i < report.dat.games.size(); ++i) {
-      pool.submit([&, i] {
+    for (size_t slot = 0; slot < game_indices.size(); ++slot) {
+      const size_t i = game_indices[slot];
+      pool.submit([&, i, slot] {
         match_game(report.dat.games[i], options, index, units, used,
-                   report.games[i]);
+                   report.games[slot]);
       });
     }
     pool.wait();
@@ -667,6 +792,7 @@ bool audit(const std::string& dat_path, const std::string& folder,
     }
     report.gamecube.push_back(std::move(info));
   }
+  report.chd = inspect_chd_files(report.disc_paths, root, report.dat);
   report.groups = build_groups(report.units, report.dat);
   compute_dedup(report, report.groups);
   return true;
@@ -722,24 +848,41 @@ std::string render_text(const AuditReport& report) {
     for (const GameCubeInfo& info : report.gamecube) {
       gamecube_by_path[info.relative] = &info;
     }
+    std::unordered_map<std::string, const ChdFileInfo*> chd_by_path;
+    for (const ChdFileInfo& info : report.chd) {
+      chd_by_path[info.relative] = &info;
+    }
     out << "Disc images detected: " << report.disc_paths.size() << "\n";
     for (const auto& path : report.disc_paths) {
-      const auto found = gamecube_by_path.find(path);
-      if (found == gamecube_by_path.end()) {
-        out << "  disc (not yet supported): " << path << "\n";
+      const auto gamecube = gamecube_by_path.find(path);
+      if (gamecube != gamecube_by_path.end()) {
+        const GameCubeInfo& info = *gamecube->second;
+        out << "  gamecube (read-only): " << path;
+        if (!info.error.empty()) {
+          out << " error: " << info.error;
+        } else {
+          out << " (" << info.files.size() << " files, "
+              << info.block_summary.count << " blocks, "
+              << info.block_summary.dedup_potential_bytes
+              << " bytes duplicate potential)";
+        }
+        out << "\n";
         continue;
       }
-      const GameCubeInfo& info = *found->second;
-      out << "  gamecube (read-only): " << path;
-      if (!info.error.empty()) {
-        out << " error: " << info.error;
-      } else {
-        out << " (" << info.files.size() << " files, "
-            << info.block_summary.count << " blocks, "
-            << info.block_summary.dedup_potential_bytes
-            << " bytes duplicate potential)";
+      const auto chd = chd_by_path.find(path);
+      if (chd != chd_by_path.end()) {
+        const ChdFileInfo& info = *chd->second;
+        out << "  chd (read-only";
+        if (info.version != 0) out << ", v" << info.version;
+        out << ", " << chd_status_name(info.status) << "): " << path;
+        if (!info.matched_game.empty()) {
+          out << " [" << info.matched_game << "]";
+        }
+        if (!info.error.empty()) out << " error: " << info.error;
+        out << "\n";
+        continue;
       }
-      out << "\n";
+      out << "  disc (not yet supported): " << path << "\n";
     }
   }
   if (!report.fix_result.actions.empty()) {
@@ -865,10 +1008,34 @@ std::string render_json(const AuditReport& report) {
     item["error"] = info.error.empty() ? json(nullptr) : json(info.error);
     gamecube.push_back(std::move(item));
   }
+  json chd = json::array();
+  for (const ChdFileInfo& info : report.chd) {
+    json item = {{"path", info.relative},
+                 {"read_only", info.read_only},
+                 {"status", chd_status_name(info.status)},
+                 {"version", info.version},
+                 {"header_length", info.header_length}};
+    item["sha1"] = info.sha1.empty() ? json(nullptr) : json(info.sha1);
+    item["expected_sha1"] = info.expected_sha1.empty()
+                                ? json(nullptr)
+                                : json(info.expected_sha1);
+    item["matched_game"] = info.matched_game.empty()
+                               ? json(nullptr)
+                               : json(info.matched_game);
+    item["matched_name"] = info.matched_name.empty()
+                               ? json(nullptr)
+                               : json(info.matched_name);
+    item["suggested_name"] = info.suggested_name.empty()
+                                 ? json(nullptr)
+                                 : json(info.suggested_name);
+    item["error"] = info.error.empty() ? json(nullptr) : json(info.error);
+    chd.push_back(std::move(item));
+  }
   root["discs"] = {{"detected", report.disc_paths.size()},
                    {"supported", false},
                    {"paths", report.disc_paths},
-                   {"gamecube", std::move(gamecube)}};
+                   {"gamecube", std::move(gamecube)},
+                   {"chd", std::move(chd)}};
   json plan = json::array();
   for (const auto& action : report.fix_result.actions) {
     json item = {{"op", fix_op_name(action.op)},

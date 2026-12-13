@@ -4,6 +4,44 @@ All notable changes to DaTer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-13
+
+### Added
+
+- `src/disc/chd.{h,cpp}`: read-only CHD header reader. It validates the
+  `MComprHD` magic, recognises v4 and v5, and extracts the embedded SHA1 from
+  the version-specific offset. Only the 124-byte header probe is read; no hunk
+  decoding, track extraction or external tool is used.
+- Explicit CHD error results: `not_chd`, `truncated`, `unsupported_version`
+  and `io_error`, each with a legible message. Unsupported versions are
+  reported per file instead of crashing or being silently skipped.
+- `Disk` entries in the shared DAT model. Logiqx `<disk name= sha1=>` and
+  ClrMamePro `disk (...)` blocks both populate `Game::disks`.
+- CHD audit reporting: valid headers are matched against DAT disk SHA1 values
+  and reported in JSON under `discs.chd[]` with `matched`, `misnamed`,
+  `mismatched`, `unmatched`, `unsupported_version`, `not_chd`, `truncated` or
+  `io_error` status. CHD files are read-only and never enter dedup, fix,
+  repack or rename paths.
+- `.chd` is classified as a disc container by extension, and the `MComprHD`
+  signature is recognised by the header sniff.
+- Synthetic CHD v4/v5 fixtures and tests for SHA1 offsets, wrong magic,
+  truncated input, unsupported versions, ClrMamePro disk parsing, mismatched
+  audit status and end-to-end `discs.chd[]` JSON matching.
+
+### Changed
+
+- The version is now 0.5.0.
+- Disk-only DAT entries are omitted from the cartridge `stats` table and
+  handled by the CHD report, so MAME disk sets are not counted as missing
+  ROM sets.
+
+### Notes
+
+- CHD support is header metadata only. There is no chdman/nintool invocation,
+  no CHD decompression, no track extraction and no CHD write path.
+- GameCube and CHD reporting remain read-only; `discs.supported` stays `false`
+  because no disc-level fix, repack or write action exists.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

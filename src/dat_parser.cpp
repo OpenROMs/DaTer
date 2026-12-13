@@ -47,6 +47,14 @@ Rom rom_from(const xml::StartElement& element) {
   return rom;
 }
 
+Disk disk_from(const xml::StartElement& element) {
+  Disk disk;
+  disk.name = attr(element, "name");
+  disk.sha1 = normalize_sha1(attr(element, "sha1"));
+  disk.merge = attr(element, "merge");
+  return disk;
+}
+
 class LogiqxBuilder {
  public:
   explicit LogiqxBuilder(Dat& dat) : dat_(dat) {}
@@ -62,6 +70,8 @@ class LogiqxBuilder {
       game_.cloneof = attr(element, "cloneof");
     } else if (element.name == "rom" && in_game_) {
       game_.roms.push_back(rom_from(element));
+    } else if (element.name == "disk" && in_game_) {
+      game_.disks.push_back(disk_from(element));
     } else if (in_game_ && element.name == "description") {
       begin_capture(Field::GameDescription);
     } else if (in_header_ && !in_game_) {
@@ -300,6 +310,14 @@ Rom rom_from_block(const Block& block) {
   return rom;
 }
 
+Disk disk_from_block(const Block& block) {
+  Disk disk;
+  disk.name = block.get("name");
+  disk.sha1 = normalize_sha1(block.get("sha1"));
+  disk.merge = block.get("merge");
+  return disk;
+}
+
 bool parse_clrmamepro_stream(std::istream& in, Dat& out, std::string& error) {
   out = Dat{};
   Tokenizer tokenizer(in);
@@ -333,7 +351,11 @@ bool parse_clrmamepro_stream(std::istream& in, Dat& out, std::string& error) {
       game.description = block.get("description");
       game.cloneof = block.get("cloneof");
       for (const auto& child : block.children) {
-        if (child.first == "rom") game.roms.push_back(rom_from_block(child.second));
+        if (child.first == "rom") {
+          game.roms.push_back(rom_from_block(child.second));
+        } else if (child.first == "disk") {
+          game.disks.push_back(disk_from_block(child.second));
+        }
       }
       if (!game.name.empty()) out.games.push_back(std::move(game));
     }

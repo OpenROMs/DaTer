@@ -177,8 +177,12 @@ int main(int argc, char** argv) {
   if (!report.disc_paths.empty()) {
     std::unordered_map<std::string, const dater::GameCubeInfo*> gamecube;
     for (const auto& info : report.gamecube) gamecube[info.relative] = &info;
+    std::unordered_map<std::string, const dater::ChdFileInfo*> chd;
+    for (const auto& info : report.chd) chd[info.relative] = &info;
+    const size_t covered = report.gamecube.size() + report.chd.size();
     const size_t unsupported =
-        report.disc_paths.size() - report.gamecube.size();
+        covered < report.disc_paths.size() ? report.disc_paths.size() - covered
+                                           : 0;
     std::cerr << "Note: " << report.disc_paths.size()
               << " disc image(s) detected";
     if (unsupported > 0) {
@@ -186,11 +190,22 @@ int main(int argc, char** argv) {
     }
     std::cerr << ":\n";
     for (const auto& path : report.disc_paths) {
-      if (gamecube.find(path) != gamecube.end()) {
+      const auto gc = gamecube.find(path);
+      if (gc != gamecube.end()) {
         std::cerr << "  " << path << " (GameCube, read-only)\n";
-      } else {
-        std::cerr << "  " << path << " (not yet supported)\n";
+        continue;
       }
+      const auto chd_file = chd.find(path);
+      if (chd_file != chd.end()) {
+        std::cerr << "  " << path << " (CHD";
+        if (chd_file->second->version != 0) {
+          std::cerr << " v" << chd_file->second->version;
+        }
+        std::cerr << ", read-only, "
+                  << dater::chd_status_name(chd_file->second->status) << ")\n";
+        continue;
+      }
+      std::cerr << "  " << path << " (not yet supported)\n";
     }
     std::cerr << "\n";
   }

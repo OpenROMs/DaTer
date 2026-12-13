@@ -12,11 +12,11 @@ namespace dater {
 enum class ContentFormat { Cartridge, Disc };
 
 // Disc containers recognized by extension. Detection is deliberately
-// extension-first: no disc header is parsed in Phase 3.
+// extension-first; optional header signatures cover common containers.
 inline bool is_disc_extension(const std::string& path) {
   static const char* const kDiscExtensions[] = {
       ".nkit.iso", ".nkit.gcz", ".nkit", ".iso",
-      ".rvz",      ".wbfs",     ".cso",  ".gcz",
+      ".rvz",      ".wbfs",     ".cso",  ".gcz", ".chd",
   };
   for (const char* extension : kDiscExtensions) {
     if (ends_with_icase(path, extension)) return true;
@@ -34,6 +34,9 @@ inline ContentFormat classify_format(const std::string& path) {
 // reader exists.
 inline ContentFormat classify_format(const uint8_t* header, size_t length) {
   if (header == nullptr) return ContentFormat::Cartridge;
+  if (length >= 8 && std::memcmp(header, "MComprHD", 8) == 0) {
+    return ContentFormat::Disc;
+  }
   if (length >= 3 && std::memcmp(header, "RVZ", 3) == 0) {
     return ContentFormat::Disc;
   }

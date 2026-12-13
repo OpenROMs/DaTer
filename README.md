@@ -16,7 +16,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 
 - **License:** GPL-3.0-only
 - **Language:** C++17
-- **Version:** 0.4.0
+- **Version:** 0.5.0
 
 ## Features
 
@@ -48,6 +48,10 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
   whole-image DAT hash and reported with boot.bin metadata, FST file listings
   and a fixed-size CRC32+SHA1 block summary. No disc fix, repack or write
   action is performed.
+- **Read-only CHD header support.** `.chd` files are matched against MAME-style
+  `<disk>` DAT entries using the SHA1 embedded in the CHD v4/v5 header. No
+  chdman, no decompression and no hunk extraction; unsupported versions are
+  reported per file instead of being silently skipped.
 - **Disc-aware content foundation.** `ContentUnit` keeps the existing
   whole-file cartridge path and adds a `BlockedUnit` data model for future
   disc images. Disc containers (`.iso`, `.rvz`, `.wbfs`, `.cso`, `.gcz` and
@@ -140,12 +144,27 @@ root.
 Files that match no DAT entry are listed under `unknown` (and in the text
 report after the summary).
 
+### CHD statuses
+
+CHD files are reported separately under `discs.chd[]`:
+
+| Status | Meaning |
+|--------|---------|
+| `matched` | Header SHA1 matches a DAT `<disk>` entry and the filename matches. |
+| `misnamed` | Header SHA1 matches, but the filename differs from the DAT disk name. |
+| `mismatched` | A DAT disk with the same name exists, but its SHA1 differs. |
+| `unmatched` | The header is valid but no DAT disk matches by SHA1 or name. |
+| `unsupported_version` | The CHD magic is valid, but the version is not v4/v5. |
+| `not_chd` | The file does not start with `MComprHD`. |
+| `truncated` | The header is shorter than the version-specific SHA1 offset. |
+| `io_error` | The file could not be opened. |
+
 ### JSON output
 
 ```json
 {
   "tool": "dater",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "dat": {
     "path": "tests/fixtures/sample.dat",
     "name": "Sample DAT",
@@ -202,7 +221,8 @@ report after the summary).
     "detected": 0,
     "supported": false,
     "paths": [],
-    "gamecube": []
+    "gamecube": [],
+    "chd": []
   },
   "plan": [],
   "fix": {
@@ -227,6 +247,7 @@ report after the summary).
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streaming entry hashing, backed by vendored miniz. |
 | `src/zip_writer.{h,cpp}` | Canonical TorrentZip-style ZIP writer, entry verifier and experimental byte-identical comparison helper. |
 | `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header, FST listing and fixed-size block hashing. |
+| `src/disc/chd.{h,cpp}` | Read-only CHD v4/v5 header parser and embedded SHA1 reader. No decompression, hunk extraction or write path. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat` / `Game` / `Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing. |
 | `src/model.h` | Shared `Entry` / `Unit` scanning model. |
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` now carries real GameCube blocks. |
@@ -267,10 +288,11 @@ report after the summary).
   block implementation. See `docs/phase3-disc-foundation.md` and
   `docs/phase4-repack-and-gamecube.md`.
 - **Disc detection.** `src/format_class.h` routes cartridges to the existing
-  whole-file path. GameCube `.iso` files are also audited by their whole-image
-  hash and reported read-only with FST and block summaries. Other disc
-  containers are listed as unsupported. Disc units are excluded from dedup,
-  fix, repack and rename actions.
+  whole-file path. GameCube `.iso` files are audited by their whole-image hash
+  and reported read-only with FST and block summaries. CHD v4/v5 headers are
+  matched to DAT `<disk>` SHA1 values without decompression. Other disc
+  containers are listed as unsupported. Disc units and CHD files are excluded
+  from dedup, fix, repack and rename actions.
 - **Canonical ZIP caveat.** The writer is layout-only. Byte identity with a
   reference TorrentZip archive also depends on the exact deflate stream; miniz
   is not guaranteed to match zlib 1.1.3/1.2.x at level 9. Use
@@ -283,10 +305,11 @@ report after the summary).
 ## DAT support
 
 - **Logiqx XML:** `<datafile>` / `<header>` / `<game>` or `<machine>` /
-  `<rom>`, with `size`, `crc`, `md5`, and `sha1` attributes. Entities, numeric
-  character references, CDATA, comments and DOCTYPEs are handled.
+  `<rom>` and `<disk>`, with `size`, `crc`, `md5`, and `sha1` attributes.
+  Entities, numeric character references, CDATA, comments and DOCTYPEs are
+  handled.
 - **ClrMamePro text:** `clrmamepro (...)`, `game (...)`, nested `rom (...)`
-  blocks, quoted or bare values, and `#` comments.
+  and `disk (...)` blocks, quoted or bare values, and `#` comments.
 
 ## Testing
 
@@ -315,15 +338,19 @@ The suite covers:
 - Synthetic GameCube boot header and FST parsing, deterministic block
   splitting, duplicate-block summaries, and JSON reporting alongside the
   existing disc-detection fields.
+- Synthetic CHD v4/v5 headers, wrong-magic and truncated-input rejection,
+  unsupported-version reporting, ClrMamePro `disk` parsing, and end-to-end
+  `discs.chd[]` matching against a DAT `<disk>` SHA1.
 
 ## Roadmap
 
-Not in 0.4.0, deliberately:
+Not in 0.5.0, deliberately:
 
 - GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
 - Disc writing, block extraction/storage, or disc-image rebuilding. GameCube
-  metadata and block reporting are read-only; Wii and other disc formats are
-  not implemented.
+  metadata and CHD header reporting are read-only; Wii and other disc formats
+  are not implemented.
+- CHD decompression, hunk/track extraction, or chdman/nintool invocation.
 - Feeding disc blocks into dedup, fix or repack actions.
 - FUSE/VFS mounting or on-the-fly disc views.
 - Exact TorrentZip byte-identical output. DaTer writes a canonical layout but

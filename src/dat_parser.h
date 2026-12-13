@@ -23,11 +23,20 @@ struct Rom {
   }
 };
 
+// A CHD disk entry from a MAME-style DAT. Disk names are stored without the
+// .chd extension, exactly as the DAT expresses them.
+struct Disk {
+  std::string name;
+  std::string sha1;  // lowercase, 40 hex digits
+  std::string merge;
+};
+
 struct Game {
   std::string name;
   std::string description;
   std::string cloneof;
   std::vector<Rom> roms;
+  std::vector<Disk> disks;
 };
 
 struct Dat {

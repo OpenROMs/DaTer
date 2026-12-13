@@ -21,7 +21,8 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streamed entry hashing, backed by vendored miniz. |
 | `src/zip_writer.{h,cpp}` | Canonical TorrentZip-style ZIP writer, entry verifier and experimental byte-identical comparison helper. Layout-only; do not claim reference TorrentZip byte identity. |
 | `src/disc/gamecube.{h,cpp}` | Read-only GameCube boot header/FST parser and fixed-size block hashing. No write path. |
-| `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
+| `src/disc/chd.{h,cpp}` | Read-only CHD v4/v5 header parser and embedded SHA1 reader. No decompression, hunk extraction or write path. |
+| `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom`/`Disk` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
 | `src/model.h` | Shared `Entry`/`Unit` scanning model. |
 | `src/content_unit.h` | `ContentUnit` boundary: `WholeFileUnit` wraps the existing `Unit`; `BlockedUnit` carries real read-only GameCube blocks. |
 | `src/format_class.h` | Cartridge-vs-disc classifier (disc extensions plus optional header signatures). |
@@ -62,6 +63,7 @@ Acceptance smoke tests:
 ```bash
 ./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --json
 ./build/dater --dat tests/fixtures/gamecube.dat --folder tests/fixtures/gamecube --json
+./build/dater --dat tests/fixtures/chd.dat --folder tests/fixtures/chd --json
 ```
 
 The first configure fetches the Catch2 v2.13.10 single header via
@@ -113,16 +115,23 @@ The first configure fetches the Catch2 v2.13.10 single header via
   `is_dir_group()`, `is_disc()` and `entries()`, not raw `Unit` fields.
   `as_whole_file()` and `as_blocked()` are for typed access only.
 - `src/format_class.h` recognizes disc containers by extension: `.iso`,
-  `.rvz`, `.wbfs`, `.cso`, `.gcz`, `.nkit`, `.nkit.iso`, `.nkit.gcz`.
-  Everything else defaults to `Cartridge`.
+  `.rvz`, `.wbfs`, `.cso`, `.gcz`, `.chd`, `.nkit`, `.nkit.iso`,
+  `.nkit.gcz`. Optional signatures cover `MComprHD`, `RVZ`, `WBFS`, `CISO`
+  and the ISO9660 `CD001` descriptor. Everything else defaults to `Cartridge`.
 - GameCube `.iso` files are detected by the boot magic `0xC2339F3D`, audited
   by their whole-image hash, and recorded in `AuditReport::gamecube` with
   boot/FST metadata and fixed-size CRC32+SHA1 block summaries.
+- CHD v4/v5 files are read-only. Only the 124-byte header probe is read; the
+  embedded SHA1 is matched against MAME-style DAT `<disk>` entries. Never
+  shell out to chdman, decompress hunks or extract tracks. Unsupported
+  versions, wrong magic and truncated headers are reported per file in
+  `AuditReport::chd` and JSON `discs.chd[]`; they must never crash or be
+  silently skipped.
 - Other disc files are recorded in `AuditReport::disc_paths` and reported as
   unsupported. Never silently classify a disc as a cartridge.
-- Disc units (`is_disc()`) are excluded from content groups, dedup, fix,
-  repack and rename actions. Block data is report-only; do not feed it into
-  cartridge fix paths.
+- Disc units (`is_disc()`) and CHD files are excluded from content groups,
+  dedup, fix, repack and rename actions. Block and CHD data is report-only;
+  do not feed it into cartridge fix paths.
 - Keep the C ABI stable. ContentUnit/disc additions are C++ library API
   changes, not C ABI changes.
 

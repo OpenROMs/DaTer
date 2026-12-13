@@ -7,6 +7,7 @@
 #include "content_unit.h"
 #include "dat_parser.h"
 #include "dedup.h"
+#include "disc/chd.h"
 #include "disc/gamecube.h"
 #include "model.h"
 
@@ -16,6 +17,36 @@ enum class SetStatus { Correct, Misnamed, Bad, Missing };
 
 const char* status_name(SetStatus status);
 const char* status_label(SetStatus status);
+
+// CHD files are report-only in this phase. The status distinguishes a header
+// that cannot be read from a valid header that does not match the DAT.
+enum class ChdStatus {
+  Matched,
+  Misnamed,
+  Mismatched,
+  Unmatched,
+  UnsupportedVersion,
+  NotChd,
+  Truncated,
+  IoError,
+};
+
+const char* chd_status_name(ChdStatus status);
+
+struct ChdFileInfo {
+  std::string path;
+  std::string relative;
+  bool read_only = true;
+  ChdStatus status = ChdStatus::Unmatched;
+  uint32_t version = 0;
+  uint32_t header_length = 0;
+  std::string sha1;
+  std::string expected_sha1;
+  std::string matched_game;
+  std::string matched_name;
+  std::string suggested_name;
+  std::string error;
+};
 
 struct AuditOptions {
   bool hash_md5 = false;
@@ -59,6 +90,7 @@ struct AuditReport {
   std::vector<std::string> unknown_paths;
   std::vector<std::string> disc_paths;  // all detected disc images
   std::vector<GameCubeInfo> gamecube;   // read-only GameCube metadata/report
+  std::vector<ChdFileInfo> chd;         // read-only CHD header report
   size_t correct = 0;
   size_t misnamed = 0;
   size_t bad = 0;
