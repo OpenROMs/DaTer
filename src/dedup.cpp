@@ -468,7 +468,8 @@ void compute_dedup(AuditReport& report,
 
   for (size_t game_index = 0; game_index < report.games.size(); ++game_index) {
     GameResult& result = report.games[game_index];
-    if (result.status == SetStatus::Correct) {
+    if (result.status == SetStatus::Correct ||
+        result.status == SetStatus::Misnamed) {
       result.fixable = false;
       continue;
     }

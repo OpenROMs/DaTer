@@ -30,6 +30,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
   computed by streaming decompression through the hash objects.
 - **Content groups.** Identical files are grouped by `(size, crc32, md5, sha1)`
   so duplicate bytes and reclaimable space are reported for every collection.
+  Missing or bad sets whose content exists elsewhere are marked `fixable`.
 - **Alternate-header matching.** NES, FDS, Lynx, SNES, A7800, PC Engine, PSID
   and SPC headers are detected, and payload hashes are matched against DATs
   that store headerless checksums.

@@ -327,3 +327,32 @@ TEST_CASE("audit matches a headered ZIP entry via its payload hashes") {
   REQUIRE(report.games[0].roms[0].found);
   REQUIRE(report.games[0].roms[0].via_alt);
 }
+
+TEST_CASE("misnamed games are renamed, not counted as content-fixable") {
+  const std::string text = "shared-content";
+  dater::Entry entry = entry_for(text, "shared.bin");
+  dater::Unit unit;
+  unit.path = "/tmp/dedup-unit";
+  unit.is_dir_group = true;
+  unit.set_name = "WrongName";
+  unit.entries = {entry};
+
+  dater::Dat dat;
+  dater::Game game;
+  game.name = "RightName";
+  game.roms.push_back(rom_for(text, "shared.bin"));
+  dat.games.push_back(game);
+
+  dater::AuditReport report;
+  report.dat = dat;
+  report.units = {unit};
+  dater::GameResult result;
+  result.game = game;
+  result.status = dater::SetStatus::Misnamed;
+  report.games.push_back(result);
+
+  const auto groups = dater::build_groups(report.units, report.dat);
+  dater::compute_dedup(report, groups);
+  REQUIRE_FALSE(report.games[0].fixable);
+  REQUIRE(report.dedup.fixable_games == 0);
+}
