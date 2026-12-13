@@ -850,7 +850,7 @@ bool apply_fixes(FixResult& result, bool apply, std::vector<std::string>& log,
       continue;
     }
     std::string verify_error;
-    if (!verify_key(target, action.expected, verify_error)) {
+    if (!verify_key(to_utf8(target), action.expected, verify_error)) {
       std::string ignored;
       remove_file(target, ignored);
       fail(action, "verification failed: " + verify_error);
