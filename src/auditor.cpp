@@ -102,24 +102,6 @@ class ThreadPool {
   bool stop_ = false;
 };
 
-struct Entry {
-  std::string name;
-  uint64_t size = 0;
-  uint32_t crc = 0;
-  std::string md5;
-  std::string sha1;
-};
-
-struct Unit {
-  std::string path;
-  std::string relative;
-  bool is_zip = false;
-  bool is_dir_group = false;
-  std::string set_name;
-  std::vector<Entry> entries;
-  std::string error;
-};
-
 enum class KeyKind { Crc, Md5, Sha1 };
 
 bool names_equal(const std::string& a, const std::string& b) {
@@ -144,16 +126,28 @@ std::string rom_key(const Rom& rom, KeyKind kind) {
   return rom.crc;
 }
 
+std::string entry_alt_key(const Entry& entry, KeyKind kind) {
+  switch (kind) {
+    case KeyKind::Md5: return entry.alt_md5;
+    case KeyKind::Sha1: return entry.alt_sha1;
+    case KeyKind::Crc: break;
+  }
+  return crc32_hex(entry.alt_crc);
+}
+
 bool select_key(const Game& game, const AuditOptions& options, KeyKind& kind) {
-  if (game.roms.empty()) return false;
+  bool have_required = false;
   bool all_sha1 = options.hash_sha1;
   bool all_md5 = options.hash_md5;
   bool all_crc = true;
   for (const auto& rom : game.roms) {
+    if (rom.nodump) continue;
+    have_required = true;
     if (rom.sha1.empty()) all_sha1 = false;
     if (rom.md5.empty()) all_md5 = false;
     if (rom.crc.empty()) all_crc = false;
   }
+  if (!have_required) return false;
   if (all_sha1) {
     kind = KeyKind::Sha1;
     return true;
@@ -174,9 +168,18 @@ std::string base_name(const std::string& value) {
   return slash == std::string::npos ? value : value.substr(slash + 1);
 }
 
-bool entry_matches(const Entry& entry, const Rom& rom, KeyKind kind) {
-  if (rom.has_size && entry.size != rom.size) return false;
-  return entry_key(entry, kind) == rom_key(rom, kind);
+bool entry_matches(const Entry& entry, const Rom& rom, KeyKind kind,
+                   bool& via_alt) {
+  via_alt = false;
+  if ((!rom.has_size || entry.size == rom.size) &&
+      entry_key(entry, kind) == rom_key(rom, kind)) {
+    return true;
+  }
+  if (!entry.has_alt) return false;
+  if (rom.has_size && entry.alt_size != rom.size) return false;
+  if (entry_alt_key(entry, kind) != rom_key(rom, kind)) return false;
+  via_alt = true;
+  return true;
 }
 
 bool verify_unit(const Unit& unit, const Game& game, KeyKind kind,
@@ -188,11 +191,14 @@ bool verify_unit(const Unit& unit, const Game& game, KeyKind kind,
     const Rom& rom = game.roms[i];
     RomMatch& match = matches[i];
     match.expected = rom;
+    if (rom.nodump) continue;
     for (size_t j = 0; j < unit.entries.size(); ++j) {
       if (used[j]) continue;
-      if (!entry_matches(unit.entries[j], rom, kind)) continue;
+      bool via_alt = false;
+      if (!entry_matches(unit.entries[j], rom, kind, via_alt)) continue;
       used[j] = true;
       match.found = true;
+      match.via_alt = via_alt;
       match.actual_name = unit.entries[j].name;
       match.actual_size = unit.entries[j].size;
       match.actual_crc = crc32_hex(unit.entries[j].crc);
@@ -238,6 +244,7 @@ void describe_mismatch(const Unit& unit, const Game& game,
   for (size_t i = 0; i < game.roms.size(); ++i) {
     RomMatch& match = matches[i];
     match.expected = game.roms[i];
+    if (game.roms[i].nodump) continue;
     const Entry* candidate = nullptr;
     for (const auto& entry : unit.entries) {
       if (names_equal(base_name(entry.name), base_name(game.roms[i].name))) {
@@ -275,19 +282,36 @@ struct Index {
   std::unordered_map<std::string, std::vector<size_t>> crc;
   std::unordered_map<std::string, std::vector<size_t>> md5;
   std::unordered_map<std::string, std::vector<size_t>> sha1;
+  std::unordered_map<std::string, std::vector<size_t>> alt_crc;
+  std::unordered_map<std::string, std::vector<size_t>> alt_md5;
+  std::unordered_map<std::string, std::vector<size_t>> alt_sha1;
 
   void add(const Unit& unit, size_t unit_index) {
     for (const auto& entry : unit.entries) {
       crc[crc32_hex(entry.crc)].push_back(unit_index);
       if (!entry.md5.empty()) md5[entry.md5].push_back(unit_index);
       if (!entry.sha1.empty()) sha1[entry.sha1].push_back(unit_index);
+      if (!entry.has_alt) continue;
+      alt_crc[crc32_hex(entry.alt_crc)].push_back(unit_index);
+      if (!entry.alt_md5.empty()) alt_md5[entry.alt_md5].push_back(unit_index);
+      if (!entry.alt_sha1.empty()) alt_sha1[entry.alt_sha1].push_back(unit_index);
     }
   }
 
-  const std::vector<size_t>* lookup(const std::string& key, KeyKind kind) const {
+  std::vector<size_t> lookup(const std::string& key, KeyKind kind) const {
     const auto& table = kind == KeyKind::Md5 ? md5 : (kind == KeyKind::Sha1 ? sha1 : crc);
+    const auto& alt_table =
+        kind == KeyKind::Md5 ? alt_md5 : (kind == KeyKind::Sha1 ? alt_sha1 : alt_crc);
+    std::vector<size_t> out;
     const auto found = table.find(key);
-    return found == table.end() ? nullptr : &found->second;
+    if (found != table.end()) out.insert(out.end(), found->second.begin(), found->second.end());
+    const auto alt_found = alt_table.find(key);
+    if (alt_found != alt_table.end()) {
+      out.insert(out.end(), alt_found->second.begin(), alt_found->second.end());
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
   }
 };
 
@@ -386,19 +410,26 @@ void hash_unit(Unit& unit, const AuditOptions& options) {
       entry.crc = item.crc;
       unit.entries.push_back(std::move(entry));
     }
-    if ((options.hash_md5 || options.hash_sha1) &&
+    if ((options.hash_md5 || options.hash_sha1 || options.dedup) &&
         !zip_hash_entries(unit.path, meta, options.hash_md5, options.hash_sha1,
-                          error)) {
+                          error, options.dedup)) {
       unit.error = error;
       return;
     }
-    if (options.hash_md5 || options.hash_sha1) {
+    if (options.hash_md5 || options.hash_sha1 || options.dedup) {
       size_t index = 0;
       for (const auto& item : meta) {
         if (item.is_dir) continue;
-        unit.entries[index].md5 = item.md5;
-        unit.entries[index].sha1 = item.sha1;
-        ++index;
+        Entry& entry = unit.entries[index++];
+        entry.md5 = item.md5;
+        entry.sha1 = item.sha1;
+        entry.header_type = item.header_type;
+        entry.header_len = item.header_len;
+        entry.has_alt = item.has_alt;
+        entry.alt_size = item.alt_size;
+        entry.alt_crc = item.alt_crc;
+        entry.alt_md5 = item.alt_md5;
+        entry.alt_sha1 = item.alt_sha1;
       }
     }
     return;
@@ -410,8 +441,8 @@ void hash_unit(Unit& unit, const AuditOptions& options) {
                               : from_utf8(unit.path);
     FileHashes hashes;
     std::string error;
-    if (!hash_file(to_utf8(path), options.hash_md5, options.hash_sha1, hashes,
-                   error)) {
+    if (!hash_file_ex(to_utf8(path), options.hash_md5, options.hash_sha1,
+                      options.dedup, hashes, error)) {
       unit.error = error;
       return;
     }
@@ -419,6 +450,13 @@ void hash_unit(Unit& unit, const AuditOptions& options) {
     entry.crc = hashes.crc;
     entry.md5 = hashes.md5;
     entry.sha1 = hashes.sha1;
+    entry.header_type = hashes.header_type;
+    entry.header_len = hashes.header_len;
+    entry.has_alt = hashes.has_alt;
+    entry.alt_size = hashes.alt_size;
+    entry.alt_crc = hashes.alt_crc;
+    entry.alt_md5 = hashes.alt_md5;
+    entry.alt_sha1 = hashes.alt_sha1;
   }
 }
 
@@ -436,10 +474,21 @@ void match_game(const Game& game, const AuditOptions& options, const Index& inde
     return;
   }
 
-  const Rom& anchor = game.roms.front();
-  const auto* candidates = index.lookup(rom_key(anchor, kind), kind);
-  if (candidates != nullptr) {
-    for (size_t unit_index : *candidates) {
+  const Rom* anchor = nullptr;
+  for (const auto& rom : game.roms) {
+    if (!rom.nodump) {
+      anchor = &rom;
+      break;
+    }
+  }
+  if (anchor == nullptr) {
+    result.status = SetStatus::Missing;
+    result.detail = "DAT entry only contains nodump ROMs";
+    return;
+  }
+  const auto candidates = index.lookup(rom_key(*anchor, kind), kind);
+  if (!candidates.empty()) {
+    for (size_t unit_index : candidates) {
       const Unit& unit = units[unit_index];
       if (!unit.error.empty()) continue;
       std::vector<RomMatch> matches;
@@ -567,6 +616,10 @@ bool audit(const std::string& dat_path, const std::string& folder,
     report.unknown_paths.push_back(units[i].relative);
   }
   std::sort(report.unknown_paths.begin(), report.unknown_paths.end());
+
+  report.units = std::move(units);
+  report.groups = build_groups(report.units, report.dat);
+  compute_dedup(report, report.groups);
   return true;
 }
 
@@ -605,8 +658,30 @@ std::string render_text(const AuditReport& report) {
       << " correct, " << report.misnamed << " misnamed, " << report.bad
       << " bad, " << report.missing << " missing; " << report.unknown_paths.size()
       << " unknown file(s)\n";
+  out << "Dedup: " << report.dedup.groups << " duplicate group(s), "
+      << report.dedup.duplicate_entries << " duplicate entr"
+      << (report.dedup.duplicate_entries == 1 ? "y" : "ies") << ", "
+      << report.dedup.duplicate_bytes << " duplicate bytes; "
+      << report.dedup.reclaimable_bytes << " reclaimable, "
+      << report.dedup.repack_required_bytes << " require repack; "
+      << report.dedup.fixable_games << " fixable set(s)\n";
   for (const auto& path : report.unknown_paths) {
     out << "  unknown: " << path << "\n";
+  }
+  if (!report.fix_result.actions.empty()) {
+    out << "\nFix plan: " << report.fix_result.planned << " action(s), "
+        << report.fix_result.planned_reclaimed_bytes << " bytes planned";
+    if (report.fix_result.applied > 0 || report.fix_result.failed > 0) {
+      out << ", " << report.fix_result.reclaimed_bytes << " bytes reclaimed, "
+          << report.fix_result.failed << " failure(s)";
+    }
+    out << "\n";
+    for (const auto& action : report.fix_result.actions) {
+      out << "  " << fix_op_name(action.op) << " " << action.source << " -> "
+          << action.target << " [" << action.strategy << "]";
+      if (!action.error.empty()) out << " error: " << action.error;
+      out << "\n";
+    }
   }
   return out.str();
 }
@@ -623,6 +698,9 @@ std::string render_json(const AuditReport& report) {
   root["folder"] = report.folder;
   root["options"] = {{"md5", report.options.hash_md5},
                      {"sha1", report.options.hash_sha1},
+                     {"dedup", report.options.dedup},
+                     {"hardlink", report.options.hardlink},
+                     {"move", report.options.move},
                      {"threads", report.threads_used}};
   root["stats"] = {{"total", report.total()},
                    {"correct", report.correct},
@@ -630,12 +708,21 @@ std::string render_json(const AuditReport& report) {
                    {"bad", report.bad},
                    {"missing", report.missing},
                    {"unknown", report.unknown_paths.size()}};
+  root["dedup"] = {
+      {"groups", report.dedup.groups},
+      {"duplicate_entries", report.dedup.duplicate_entries},
+      {"duplicate_bytes", report.dedup.duplicate_bytes},
+      {"reclaimable_bytes", report.dedup.reclaimable_bytes},
+      {"repack_required_bytes", report.dedup.repack_required_bytes},
+      {"unknown_groups", report.dedup.unknown_groups},
+      {"fixable_games", report.dedup.fixable_games}};
 
   json games = json::array();
   for (const auto& result : report.games) {
     json game = {{"name", result.game.name},
                  {"description", result.game.description},
                  {"status", status_name(result.status)},
+                 {"fixable", result.fixable},
                  {"detail", result.detail}};
     game["matched_path"] = result.matched_path.empty() ? json(nullptr)
                                                        : json(result.matched_path);
@@ -648,6 +735,7 @@ std::string render_json(const AuditReport& report) {
     for (const auto& match : result.roms) {
       json rom = {{"name", match.expected.name},
                   {"found", match.found},
+                  {"via_alt", match.via_alt},
                   {"expected_crc", match.expected.crc},
                   {"expected_md5", match.expected.md5},
                   {"expected_sha1", match.expected.sha1}};
@@ -668,6 +756,26 @@ std::string render_json(const AuditReport& report) {
   }
   root["games"] = std::move(games);
   root["unknown"] = report.unknown_paths;
+  json plan = json::array();
+  for (const auto& action : report.fix_result.actions) {
+    json item = {{"op", fix_op_name(action.op)},
+                 {"source", action.source},
+                 {"target", action.target},
+                 {"bytes", action.bytes},
+                 {"replace", action.replace},
+                 {"strategy", action.strategy},
+                 {"applied", action.applied},
+                 {"verified", action.verified}};
+    item["error"] = action.error.empty() ? json(nullptr) : json(action.error);
+    plan.push_back(std::move(item));
+  }
+  root["plan"] = std::move(plan);
+  root["fix"] = {{"planned", report.fix_result.planned},
+                 {"applied", report.fix_result.applied},
+                 {"failed", report.fix_result.failed},
+                 {"planned_reclaimed_bytes",
+                  report.fix_result.planned_reclaimed_bytes},
+                 {"reclaimed_bytes", report.fix_result.reclaimed_bytes}};
   return root.dump(2) + "\n";
 }
 

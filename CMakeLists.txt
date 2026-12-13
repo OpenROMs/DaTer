@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dater VERSION 0.1.0 LANGUAGES C CXX)
+project(dater VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,9 +10,11 @@ option(DATER_BUILD_TESTS "Build the unit and CLI tests" ON)
 
 set(DATER_SOURCES
   src/xml.cpp
+  src/header.cpp
   src/hash.cpp
   src/zip.cpp
   src/dat_parser.cpp
+  src/dedup.cpp
   src/auditor.cpp
   src/c_api.cpp
 )
@@ -101,7 +103,9 @@ if(DATER_BUILD_TESTS)
     tests/test_hash.cpp
     tests/test_zip.cpp
     tests/test_dat_parser.cpp
+    tests/test_dedup.cpp
     tests/test_auditor.cpp
+    tests/test_fix_planner.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(dater_tests PRIVATE
@@ -144,4 +148,13 @@ if(DATER_BUILD_TESTS)
       --json)
   set_tests_properties(dater_cli_audit_cmp PROPERTIES
     PASS_REGULAR_EXPRESSION "\"missing\"[ ]*:[ ]*1")
+
+  add_test(NAME dater_cli_dedup_json
+    COMMAND dater_cli
+      --dat ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample.dat
+      --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/roms
+      --dedup
+      --json)
+  set_tests_properties(dater_cli_dedup_json PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"dedup\"[ ]*:")
 endif()

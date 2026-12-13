@@ -15,6 +15,8 @@ struct Rom {
   std::string crc;   // normalised: lowercase, 8 hex digits
   std::string md5;   // lowercase, 32 hex digits
   std::string sha1;  // lowercase, 40 hex digits
+  std::string merge; // merged-set alias from the DAT, when present
+  bool nodump = false;
 
   bool has_checksum() const {
     return !crc.empty() || !md5.empty() || !sha1.empty();

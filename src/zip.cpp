@@ -18,20 +18,16 @@ std::string normalized_name(std::string name) {
 }
 
 struct HashSink {
-  Crc32 crc;
-  Md5 md5;
-  Sha1 sha1;
-  bool want_md5 = false;
-  bool want_sha1 = false;
+  HashSink(bool want_md5, bool want_sha1, bool want_alt)
+      : hasher(want_md5, want_sha1, want_alt) {}
+
+  StreamHasher hasher;
 };
 
 size_t hash_sink_write(void* opaque, mz_uint64 /*file_ofs*/, const void* buf,
                        size_t n) {
   auto* sink = static_cast<HashSink*>(opaque);
-  const auto* bytes = static_cast<const uint8_t*>(buf);
-  sink->crc.update(bytes, n);
-  if (sink->want_md5) sink->md5.update(bytes, n);
-  if (sink->want_sha1) sink->sha1.update(bytes, n);
+  sink->hasher.update(static_cast<const uint8_t*>(buf), n);
   return n;
 }
 
@@ -79,8 +75,8 @@ bool zip_list_meta(const std::string& path, std::vector<ZipEntryMeta>& entries,
 
 bool zip_hash_entries(const std::string& path,
                       std::vector<ZipEntryMeta>& entries, bool want_md5,
-                      bool want_sha1, std::string& error) {
-  if (!want_md5 && !want_sha1) return true;
+                      bool want_sha1, std::string& error, bool want_alt) {
+  if (!want_md5 && !want_sha1 && !want_alt) return true;
   mz_zip_archive archive{};
   if (!mz_zip_reader_init_file(&archive, path.c_str(), 0)) {
     error = "Cannot open ZIP archive: " + path;
@@ -101,23 +97,26 @@ bool zip_hash_entries(const std::string& path,
     if (stat.m_is_directory) continue;
     const auto found = index_by_name.find(normalized_name(stat.m_filename));
     if (found == index_by_name.end()) continue;
-    HashSink sink;
-    sink.want_md5 = want_md5;
-    sink.want_sha1 = want_sha1;
+    HashSink sink(want_md5, want_sha1, want_alt);
     if (!mz_zip_reader_extract_to_callback(&archive, i, hash_sink_write, &sink,
                                            0)) {
       mz_zip_reader_end(&archive);
       error = "Cannot read ZIP entry: " + std::string(stat.m_filename);
       return false;
     }
+    FileHashes hashes;
+    sink.hasher.finish(hashes);
     ZipEntryMeta& entry = entries[found->second];
-    if (want_md5) {
-      const auto digest = sink.md5.final();
-      entry.md5 = to_hex(digest.data(), digest.size());
-    }
-    if (want_sha1) {
-      const auto digest = sink.sha1.final();
-      entry.sha1 = to_hex(digest.data(), digest.size());
+    if (want_md5) entry.md5 = hashes.md5;
+    if (want_sha1) entry.sha1 = hashes.sha1;
+    if (want_alt) {
+      entry.header_type = hashes.header_type;
+      entry.header_len = hashes.header_len;
+      entry.has_alt = hashes.has_alt;
+      entry.alt_size = hashes.alt_size;
+      entry.alt_crc = hashes.alt_crc;
+      entry.alt_md5 = hashes.alt_md5;
+      entry.alt_sha1 = hashes.alt_sha1;
     }
   }
   mz_zip_reader_end(&archive);

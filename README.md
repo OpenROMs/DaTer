@@ -7,8 +7,8 @@
 DaTer verifies and organizes ROM/DAT collections the way clrmamepro and
 RomVault do, but as a single native C++17 binary with zero .NET, Mono or Wine
 runtime dependency. Auditing is multi-threaded, DATs and ZIPs are read with
-streaming, hand-rolled code, and the roadmap points toward content-addressable
-deduplication that cuts real storage costs on large collections.
+streaming, hand-rolled code, and content-addressable deduplication cuts real
+storage costs on large collections.
 
 DaTer is part of the [OpenROM](https://github.com/M5Devs/OpenROM) family and
 follows the same philosophy: a small, self-contained C++17 core with no
@@ -16,7 +16,7 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 
 - **License:** GPL-3.0-only
 - **Language:** C++17
-- **Version:** 0.1.0
+- **Version:** 0.2.0
 
 ## Features
 
@@ -28,6 +28,14 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 - **ZIP-aware scanning.** CRC32 and uncompressed size are read straight from
   the ZIP central directory; entries are never extracted to disk. MD5/SHA1 are
   computed by streaming decompression through the hash objects.
+- **Content groups.** Identical files are grouped by `(size, crc32, md5, sha1)`
+  so duplicate bytes and reclaimable space are reported for every collection.
+- **Alternate-header matching.** NES, FDS, Lynx, SNES, A7800, PC Engine, PSID
+  and SPC headers are detected, and payload hashes are matched against DATs
+  that store headerless checksums.
+- **Safe dedup fixes.** A copy/hardlink/move planner previews by default and
+  only applies with `--fix`; destinations are re-hashed before any source is
+  removed.
 - **Hand-written hashing.** CRC32, MD5, and SHA1 are implemented in
   `src/hash.cpp` with no OpenSSL, Botan, or other crypto dependency.
 - **Parallel by default.** A `std::thread` pool sized to
@@ -72,6 +80,12 @@ root.
 # Preview renames for misnamed sets, then apply them
 ./build/dater --dat no-intro.xml --folder /roms --rename
 ./build/dater --dat no-intro.xml --folder /roms --fix
+
+# Report duplicate content and preview a dedup plan
+./build/dater --dat no-intro.xml --folder /roms --dedup
+
+# Apply the plan with hardlinks (same filesystem), verifying every copy first
+./build/dater --dat no-intro.xml --folder /roms --dedup --hardlink --fix
 ```
 
 ### Options
@@ -86,7 +100,10 @@ root.
 | `--sha1` | Compute SHA1 and use it when the DAT has SHA1 values |
 | `--no-recursive` | Scan only the top-level folder |
 | `--rename` | Print the renames that would fix misnamed sets |
-| `--fix` | Apply those renames |
+| `--dedup` | Group identical content, hash alternate headers, and print a dedup plan |
+| `--hardlink` | Prefer hardlinks when applying dedup fixes (same filesystem only) |
+| `--move` | Allow moving a source instead of copying it |
+| `--fix` | Apply renames and, with `--dedup`, the dedup plan |
 | `-h`, `--help` | Show help |
 | `-V`, `--version` | Show the version |
 
@@ -107,7 +124,7 @@ report after the summary).
 ```json
 {
   "tool": "dater",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "dat": {
     "path": "tests/fixtures/sample.dat",
     "name": "Sample DAT",
@@ -115,7 +132,7 @@ report after the summary).
     "version": "1.0"
   },
   "folder": "tests/fixtures/roms",
-  "options": { "md5": false, "sha1": false, "threads": 4 },
+  "options": { "md5": false, "sha1": false, "dedup": false, "hardlink": false, "move": false, "threads": 4 },
   "stats": {
     "total": 5,
     "correct": 2,
@@ -124,11 +141,21 @@ report after the summary).
     "missing": 1,
     "unknown": 0
   },
+  "dedup": {
+    "groups": 0,
+    "duplicate_entries": 0,
+    "duplicate_bytes": 0,
+    "reclaimable_bytes": 0,
+    "repack_required_bytes": 0,
+    "unknown_groups": 0,
+    "fixable_games": 0
+  },
   "games": [
     {
       "name": "Game B",
       "description": "Game B",
       "status": "misnamed",
+      "fixable": false,
       "detail": "checksums match; found as \"Misnamed Set\", rename to \"Game B.bin\"",
       "matched_path": "tests/fixtures/roms/Misnamed Set.bin",
       "matched_name": "Misnamed Set",
@@ -149,7 +176,15 @@ report after the summary).
       ]
     }
   ],
-  "unknown": []
+  "unknown": [],
+  "plan": [],
+  "fix": {
+    "planned": 0,
+    "applied": 0,
+    "failed": 0,
+    "planned_reclaimed_bytes": 0,
+    "reclaimed_bytes": 0
+  }
 }
 ```
 
@@ -159,9 +194,12 @@ report after the summary).
 |------|---------|
 | `include/dater.h` | Public C ABI (`dater_audit_json`, `dater_version`, …). |
 | `src/xml.{h,cpp}` | Streaming XML scanner (`on_start` / `on_end` / `on_text`) with entity decoding, CDATA, comments and DOCTYPE handling. |
-| `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1. |
+| `src/header.{h,cpp}` | Console-header detection (NES/FDS/Lynx/SNES/A7800/PCE/PSID/SPC) and payload offsets. |
+| `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1, including payload hashes after a detected header. |
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streaming entry hashing, backed by vendored miniz. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat` / `Game` / `Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing. |
+| `src/model.h` | Shared `Entry` / `Unit` scanning model. |
+| `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move planner. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation over the auditor. |
 | `src/cli.cpp` | `dater` command-line front end. |
@@ -186,6 +224,14 @@ report after the summary).
 - **Rename safety.** Targets are reduced to a single filename (path separators
   are replaced), existing targets are never overwritten, and a dry run is the
   default (`--rename`), with `--fix` required to touch the filesystem.
+- **Content groups.** `src/dedup.cpp` buckets entries by CRC, splits the bucket
+  when a stronger hash disagrees, and merges missing tuple fields. DAT entries
+  join the same groups, so a game can be marked fixable when its content exists
+  elsewhere. Alternate payload hashes let headerless DATs match headered files.
+- **Fix safety.** Dedup actions are planned first. `--fix` is required to apply
+  them. A destination is re-hashed before a source is removed; hardlinks are
+  used only on the same filesystem, with automatic copy fallback. A failed
+  verification is reported for that entry and leaves the source untouched.
 
 ## DAT support
 
@@ -207,13 +253,20 @@ The suite covers:
 - End-to-end audits of the fixture DAT against the fixture ROM folder,
   including Correct/Misnamed/Bad/Missing classification, MD5/SHA1 mode,
   directory-based sets, rename/fix, non-recursive scanning, and the C ABI.
+- Header detection for all supported console formats, payload hashing, content
+  grouping, CRC-collision splitting, incomplete tuples, alternate-header
+  matching for loose files and ZIP entries, and fixable-game reporting.
+- End-to-end dedup planning and application across parent/clone sets, with
+  hardlink replacement, redundant-file deletion, re-hashing of survivors, and
+  failure tests proving that unverified moves/deletes leave sources untouched.
 
 ## Roadmap
 
-Not in 0.1.0, deliberately:
+Not in 0.2.0, deliberately:
 
 - GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
 - Rebuilding or repacking ZIPs.
+- Exact TorrentZip byte-identical output (canonical layout is future work).
 - DAT downloading and auto-update.
 - 7z/RAR support (ZIP only for now).
 

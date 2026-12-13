@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "dat_parser.h"
+#include "dedup.h"
+#include "model.h"
 
 namespace dater {
 
@@ -17,12 +19,16 @@ struct AuditOptions {
   bool hash_md5 = false;
   bool hash_sha1 = false;
   bool recursive = true;
-  unsigned threads = 0;  // 0 = hardware_concurrency()
+  bool dedup = false;     // compute alternate-header hashes and dedup detail
+  bool hardlink = false;  // prefer hardlinks when applying fixes
+  bool move = false;      // allow moving a source instead of copying
+  unsigned threads = 0;   // 0 = hardware_concurrency()
 };
 
 struct RomMatch {
   Rom expected;
   bool found = false;
+  bool via_alt = false;
   std::string actual_name;
   std::string actual_crc;
   std::string actual_md5;
@@ -33,6 +39,7 @@ struct RomMatch {
 struct GameResult {
   Game game;
   SetStatus status = SetStatus::Missing;
+  bool fixable = false;
   std::string matched_path;    // path to the file or directory that matched
   std::string matched_name;    // set name found on disk
   std::string suggested_name;  // rename target (basename)
@@ -51,6 +58,13 @@ struct AuditReport {
   size_t misnamed = 0;
   size_t bad = 0;
   size_t missing = 0;
+
+  std::vector<Unit> units;
+  std::vector<ContentGroup> groups;
+  // groups[rom_groups[game][rom]], or -1 when the ROM has no content group.
+  std::vector<std::vector<int>> rom_groups;
+  DedupStats dedup;
+  FixResult fix_result;
 
   size_t total() const { return games.size(); }
 };

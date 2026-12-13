@@ -42,6 +42,8 @@ Rom rom_from(const xml::StartElement& element) {
   rom.crc = normalize_crc(attr(element, "crc"));
   rom.md5 = normalize_md5(attr(element, "md5"));
   rom.sha1 = normalize_sha1(attr(element, "sha1"));
+  rom.merge = attr(element, "merge");
+  rom.nodump = lower_ascii(attr(element, "status")) == "nodump";
   return rom;
 }
 
@@ -291,6 +293,10 @@ Rom rom_from_block(const Block& block) {
   rom.crc = normalize_crc(block.get("crc"));
   rom.md5 = normalize_md5(block.get("md5"));
   rom.sha1 = normalize_sha1(block.get("sha1"));
+  rom.merge = block.get("merge");
+  const std::string flags = lower_ascii(block.get("flags"));
+  const std::string status = lower_ascii(block.get("status"));
+  rom.nodump = flags.find("nodump") != std::string::npos || status == "nodump";
   return rom;
 }
 

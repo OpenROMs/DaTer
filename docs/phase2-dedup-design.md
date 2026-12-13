@@ -1,6 +1,6 @@
 # Phase 2 design note: content-addressable dedup
 
-Status: research/prep only. No implementation in this change.
+Status: implemented in 0.2.0 (content groups, alternate headers, fix planner).
 
 ## Scope and clean-room statement
 

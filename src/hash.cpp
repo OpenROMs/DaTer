@@ -233,63 +233,121 @@ std::string crc32_hex(uint32_t crc) {
   return buffer;
 }
 
-void hash_bytes(const uint8_t* data, size_t length, bool want_md5,
-                bool want_sha1, FileHashes& out) {
-  Crc32 crc;
-  Md5 md5;
-  Sha1 sha1;
-  crc.update(data, length);
-  if (want_md5) md5.update(data, length);
-  if (want_sha1) sha1.update(data, length);
-  out.crc = crc.final();
-  out.size = length;
-  if (want_md5) {
-    const auto digest = md5.final();
+StreamHasher::StreamHasher(bool want_md5, bool want_sha1, bool want_alt)
+    : want_md5_(want_md5), want_sha1_(want_sha1), want_alt_(want_alt) {}
+
+void StreamHasher::feed_alt(const uint8_t* data, size_t length) {
+  if (!header_.present() || length == 0) return;
+  alt_crc_.update(data, length);
+  if (want_md5_) alt_md5_.update(data, length);
+  if (want_sha1_) alt_sha1_.update(data, length);
+  alt_size_ += length;
+}
+
+void StreamHasher::update(const uint8_t* data, size_t length) {
+  if (length == 0) return;
+  crc_.update(data, length);
+  if (want_md5_) md5_.update(data, length);
+  if (want_sha1_) sha1_.update(data, length);
+  size_ += length;
+
+  if (!want_alt_) return;
+
+  if (!header_known_) {
+    const size_t take = std::min(length, sizeof(probe_) - probe_len_);
+    std::memcpy(probe_ + probe_len_, data, take);
+    probe_len_ += take;
+    data += take;
+    length -= take;
+    if (probe_len_ == sizeof(probe_)) {
+      header_ = detect_header(probe_, probe_len_);
+      header_known_ = true;
+      if (header_.present() && header_.length < probe_len_) {
+        feed_alt(probe_ + header_.length, probe_len_ - header_.length);
+      }
+    }
+    if (length == 0 || !header_known_) return;
+  }
+
+  if (header_.present()) feed_alt(data, length);
+}
+
+void StreamHasher::finish(FileHashes& out) {
+  if (want_alt_ && !header_known_) {
+    header_ = detect_header(probe_, probe_len_);
+    header_known_ = true;
+    if (header_.present() && header_.length < probe_len_) {
+      feed_alt(probe_ + header_.length, probe_len_ - header_.length);
+    }
+  }
+
+  out.crc = crc_.final();
+  out.size = size_;
+  if (want_md5_) {
+    const auto digest = md5_.final();
     out.md5 = to_hex(digest.data(), digest.size());
   }
-  if (want_sha1) {
-    const auto digest = sha1.final();
+  if (want_sha1_) {
+    const auto digest = sha1_.final();
     out.sha1 = to_hex(digest.data(), digest.size());
+  }
+
+  out.header_type = header_.type;
+  out.header_len = header_.length;
+  out.has_alt = header_.present();
+  if (out.has_alt) {
+    out.alt_size = alt_size_;
+    out.alt_crc = alt_crc_.final();
+    if (want_md5_) {
+      const auto digest = alt_md5_.final();
+      out.alt_md5 = to_hex(digest.data(), digest.size());
+    }
+    if (want_sha1_) {
+      const auto digest = alt_sha1_.final();
+      out.alt_sha1 = to_hex(digest.data(), digest.size());
+    }
   }
 }
 
-bool hash_file(const std::string& path, bool want_md5, bool want_sha1,
-               FileHashes& out, std::string& error) {
+void hash_bytes_ex(const uint8_t* data, size_t length, bool want_md5,
+                   bool want_sha1, bool want_alt, FileHashes& out) {
+  StreamHasher hasher(want_md5, want_sha1, want_alt);
+  hasher.update(data, length);
+  hasher.finish(out);
+}
+
+void hash_bytes(const uint8_t* data, size_t length, bool want_md5,
+                bool want_sha1, FileHashes& out) {
+  hash_bytes_ex(data, length, want_md5, want_sha1, false, out);
+}
+
+bool hash_file_ex(const std::string& path, bool want_md5, bool want_sha1,
+                  bool want_alt, FileHashes& out, std::string& error) {
   std::ifstream in(from_utf8(path), std::ios::binary);
   if (!in) {
     error = "Cannot open file: " + path;
     return false;
   }
-  Crc32 crc;
-  Md5 md5;
-  Sha1 sha1;
+  StreamHasher hasher(want_md5, want_sha1, want_alt);
   std::vector<char> buffer(1u << 20);
-  uint64_t total = 0;
   while (in) {
     in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
     const auto got = in.gcount();
     if (got <= 0) break;
-    const auto* bytes = reinterpret_cast<const uint8_t*>(buffer.data());
-    crc.update(bytes, static_cast<size_t>(got));
-    if (want_md5) md5.update(bytes, static_cast<size_t>(got));
-    if (want_sha1) sha1.update(bytes, static_cast<size_t>(got));
-    total += static_cast<uint64_t>(got);
+    hasher.update(reinterpret_cast<const uint8_t*>(buffer.data()),
+                  static_cast<size_t>(got));
   }
   if (in.bad()) {
     error = "Failed to read file: " + path;
     return false;
   }
-  out.crc = crc.final();
-  out.size = total;
-  if (want_md5) {
-    const auto digest = md5.final();
-    out.md5 = to_hex(digest.data(), digest.size());
-  }
-  if (want_sha1) {
-    const auto digest = sha1.final();
-    out.sha1 = to_hex(digest.data(), digest.size());
-  }
+  hasher.finish(out);
   return true;
+}
+
+bool hash_file(const std::string& path, bool want_md5, bool want_sha1,
+               FileHashes& out, std::string& error) {
+  return hash_file_ex(path, want_md5, want_sha1, false, out, error);
 }
 
 }  // namespace dater

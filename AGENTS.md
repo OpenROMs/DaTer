@@ -3,9 +3,10 @@
 Guidance for AI coding agents (OpenHands, Claude, Jules, Codex, …) working in
 the DaTer repository. Read this before changing code or cutting a release.
 
-DaTer is a cross-platform ROM auditor: it reads DAT files, scans a ROM folder
-(including ZIP archives), and classifies every set as correct, misnamed, bad or
-missing. It is a C++17 library plus CLI, licensed GPL-3.0-only.
+DaTer is a cross-platform ROM auditor and organizer: it reads DAT files, scans
+a ROM folder (including ZIP archives), classifies every set as correct,
+misnamed, bad or missing, and plans content-addressable dedup fixes. It is a
+C++17 library plus CLI, licensed GPL-3.0-only.
 
 ---
 
@@ -15,9 +16,12 @@ missing. It is a C++17 library plus CLI, licensed GPL-3.0-only.
 |------|------------|
 | `include/dater.h` | Public C ABI. Keep it C-compatible and stable; a future GUI/FFI binds here. |
 | `src/xml.{h,cpp}` | Streaming XML scanner (`on_start`/`on_end`/`on_text`) with entity decoding, CDATA, comments, DOCTYPE and processing instructions. |
-| `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1. **No external crypto libraries.** |
+| `src/header.{h,cpp}` | Console-header detection (NES/FDS/Lynx/SNES/A7800/PCE/PSID/SPC) and payload offsets. |
+| `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1, including payload hashes after a detected header. **No external crypto libraries.** |
 | `src/zip.{h,cpp}` | ZIP central-directory metadata (`ZipEntryMeta`) and streamed entry hashing, backed by vendored miniz. |
 | `src/dat_parser.{h,cpp}` | Shared `Dat`/`Game`/`Rom` model, Logiqx XML parser, ClrMamePro tokenizer/parser, format sniffing and checksum normalisation. |
+| `src/model.h` | Shared `Entry`/`Unit` scanning model. |
+| `src/dedup.{h,cpp}` | Content groups, alternate-header matching, dedup statistics and the copy/hardlink/move planner. |
 | `src/auditor.{h,cpp}` | Folder scanning, checksum index, thread pool, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation (`dater_version`, `dater_audit_json`, …). |
 | `src/cli.cpp` | `dater` command-line front end. |
@@ -86,6 +90,30 @@ The first configure fetches the Catch2 v2.13.10 single header via
 - CRC values from DATs are normalised to lowercase 8-hex strings; MD5/SHA1 to
   32/40 lowercase hex characters. Invalid checksums are dropped, not guessed.
 
+### Content groups and dedup
+
+- `src/dedup.cpp` buckets entries by CRC, then splits a bucket when SHA1/MD5
+  disagree. CRC is only the bucket; the full tuple is the discriminator.
+- Missing tuple fields are filled from new members, but two known fields must
+  agree. Do not use wildcard equality as an `unordered_map` key.
+- DAT entries join the same groups after files. Try normal tuples first, then
+  alternate payload tuples for headered formats.
+- Alternate-header detection is fixed to the researched offsets: NES/FDS 16,
+  Lynx 64, SNES 512, A7800 128, PCE 512, PSID 118/124, SPC 256.
+- Dedup reporting is additive. The four `SetStatus` values and existing JSON
+  fields must not change; `fixable`, `dedup`, `plan` and `fix` are new fields.
+
+### Fix safety
+
+- `plan_fixes` is a dry run. `apply_fixes(..., apply=false, ...)` must never
+  touch the filesystem.
+- A destination is re-hashed before a source is removed. A failed verification
+  leaves the source untouched and records an error for that action only.
+- Hardlinks are only attempted on the same filesystem. A failed hardlink falls
+  back to a copy and records the strategy; never fail silently.
+- Never delete a file that is the only entry in its content group, is protected
+  by a correct/misnamed set, or is the source of an earlier failed action.
+
 ### Matching and statuses
 
 - `correct`: all ROMs matched and the set name matches the DAT name.
@@ -152,4 +180,5 @@ Notes:
 | Audit fixtures | `./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms` |
 | JSON audit | `./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --json` |
 | Rename preview | `./build/dater --dat <dat> --folder <dir> --rename` |
-| Apply renames | `./build/dater --dat <dat> --folder <dir> --fix` |
+| Dedup preview | `./build/dater --dat <dat> --folder <dir> --dedup` |
+| Apply renames + dedup | `./build/dater --dat <dat> --folder <dir> --dedup --hardlink --fix` |

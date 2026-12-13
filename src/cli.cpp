@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "auditor.h"
@@ -16,6 +17,9 @@ struct CliOptions {
   bool sha1 = false;
   bool rename = false;
   bool fix = false;
+  bool dedup = false;
+  bool hardlink = false;
+  bool move = false;
   bool recursive = true;
   bool help = false;
   bool version = false;
@@ -35,7 +39,10 @@ void print_usage(std::ostream& out) {
       << "  --sha1             Also compute SHA1 (used when the DAT has SHA1)\n"
       << "  --no-recursive     Scan only the top-level folder\n"
       << "  --rename           Show renames for misnamed sets\n"
-      << "  --fix              Apply those renames\n"
+      << "  --dedup            Group identical content and show a dedup plan\n"
+      << "  --hardlink         Prefer hardlinks when applying dedup fixes\n"
+      << "  --move             Allow moving a source instead of copying it\n"
+      << "  --fix              Apply renames and, with --dedup, the dedup plan\n"
       << "  -h, --help         Show this help\n"
       << "  -V, --version      Show the version\n\n"
       << "Statuses: CORRECT, MISNAMED (checksums match, name differs),\n"
@@ -77,6 +84,12 @@ bool parse_args(int argc, char** argv, CliOptions& options, std::string& error) 
       options.sha1 = true;
     } else if (arg == "--rename") {
       options.rename = true;
+    } else if (arg == "--dedup") {
+      options.dedup = true;
+    } else if (arg == "--hardlink") {
+      options.hardlink = true;
+    } else if (arg == "--move") {
+      options.move = true;
     } else if (arg == "--fix") {
       options.fix = true;
       options.rename = true;
@@ -137,6 +150,9 @@ int main(int argc, char** argv) {
   dater::AuditOptions options;
   options.hash_md5 = cli.md5;
   options.hash_sha1 = cli.sha1;
+  options.dedup = cli.dedup;
+  options.hardlink = cli.hardlink;
+  options.move = cli.move;
   options.recursive = cli.recursive;
   options.threads = cli.threads;
 
@@ -146,6 +162,7 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  bool renamed_any = false;
   if (cli.rename) {
     std::vector<std::string> log;
     std::string rename_error;
@@ -156,6 +173,34 @@ int main(int argc, char** argv) {
     }
     for (const auto& line : log) std::cerr << line << "\n";
     if (!log.empty()) std::cerr << "\n";
+    for (const auto& line : log) {
+      if (line.rfind("renamed:", 0) == 0) renamed_any = true;
+    }
+  }
+
+  bool fix_ok = true;
+  if (cli.dedup) {
+    if (cli.fix && renamed_any) {
+      dater::AuditReport refreshed;
+      if (!dater::audit(cli.dat, cli.folder, options, refreshed, error)) {
+        std::cerr << "Error: " << error << "\n";
+        return 1;
+      }
+      report = std::move(refreshed);
+    }
+    dater::FixResult plan = dater::plan_fixes(report, cli.hardlink, cli.move);
+    if (cli.fix) {
+      std::vector<std::string> log;
+      std::string fix_error;
+      fix_ok = dater::apply_fixes(plan, true, log, fix_error);
+      for (const auto& line : log) std::cerr << line << "\n";
+      if (!fix_error.empty()) std::cerr << "Error: " << fix_error << "\n";
+      if (!log.empty()) std::cerr << "\n";
+      report.fix_result = plan;
+    } else {
+      std::cerr << "Dry run: " << plan.planned << " dedup action(s), "
+                << plan.planned_reclaimed_bytes << " bytes reclaimable\n\n";
+    }
   }
 
   if (cli.json) {
@@ -163,5 +208,5 @@ int main(int argc, char** argv) {
   } else {
     std::cout << dater::render_text(report);
   }
-  return 0;
+  return fix_ok ? 0 : 1;
 }
