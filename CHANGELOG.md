@@ -4,6 +4,25 @@ All notable changes to DaTer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Optional Qt6 Widgets `dater-gui` visual mockup for the audit workspace,
+  non-blocking progress area and settings stub. It is built only when Qt6 is
+  available and links only through `include/dater.h`.
+- Runtime skin seed at `skins/default/default.qss` plus `manifest.json`.
+- `--screenshots <dir>` for reproducible offscreen PNG captures and `--rtl`
+  for mirrored-layout QA.
+
+### Changed
+
+- `DATER_BUILD_GUI` CMake option (default `ON`); Qt6 is auto-detected and
+  skipped when unavailable. The CLI, core libraries and tests keep building
+  without Qt6.
+- README, AGENTS and `docs/gui/README.md` document Qt6 packages, screenshot
+  capture and current RTL caveats.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added

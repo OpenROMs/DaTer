@@ -79,8 +79,8 @@ third-party runtime dependencies beyond a vendored ZIP reader and JSON writer.
 - **Four audit statuses:** Correct, Misnamed, Bad, Missing — plus unknown files.
 - **Human table and `--json` output.**
 - **Safe renaming** for misnamed sets (`--rename` to preview, `--fix` to apply).
-- **C ABI** in `include/dater.h` so a future GUI or FFI layer can use the same
-  engine.
+- **C ABI** in `include/dater.h` so the Qt6 GUI mockup and future FFI layers
+  can use the same engine.
 
 ## Build
 
@@ -100,6 +100,49 @@ static library (`libdater_static.a`) and a shared library (`libdater.so` /
 On Linux and macOS the repository root also contains a `./dater` convenience
 launcher that runs `build/dater`, so the commands below work from the checkout
 root.
+
+### Optional Qt6 GUI mockup
+
+Phase 8 adds a visual-review-only `dater-gui` target. It is a Qt6 Widgets
+mockup of the audit workspace, the non-blocking progress area and the settings
+stub. It links only through the public C ABI in `include/dater.h`; the CLI,
+core libraries and tests still build without Qt6.
+
+| Main results | Audit progress | Settings |
+|---|---|---|
+| ![Main results](docs/gui/screenshots/01-main-results.png) | ![Audit progress](docs/gui/screenshots/02-audit-progress.png) | ![Settings](docs/gui/screenshots/03-settings.png) |
+
+Qt6 is optional. CMake tries `find_package(Qt6 COMPONENTS Widgets Concurrent
+QUIET)` and skips `dater-gui` when Qt6 is unavailable. Set
+`-DDATER_BUILD_GUI=OFF` to skip the search entirely.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDATER_WERROR=ON
+cmake --build build --parallel --target dater-gui
+# Binary: build/gui/dater-gui (build/gui/dater-gui.exe on Windows)
+./build/gui/dater-gui
+```
+
+Render the three review screenshots without a display:
+
+```bash
+QT_QPA_PLATFORM=offscreen ./build/gui/dater-gui --screenshots docs/gui/screenshots
+```
+
+Qt6 packages:
+
+| OS | Packages |
+|---|---|
+| Debian/Ubuntu | `sudo apt install qt6-base-dev qt6-base-dev-tools` |
+| Fedora | `sudo dnf install qt6-qtbase-devel` |
+| macOS | `brew install qt` (or `brew install qt@6`), then configure with `-DCMAKE_PREFIX_PATH="$(brew --prefix qt)"` |
+| Windows | Qt Online Installer: Qt 6.x, MSVC 2019/2022 64-bit. Or `vcpkg install qtbase`, then pass the vcpkg toolchain file. |
+
+The GUI loads its stylesheet at runtime from
+`skins/default/default.qss` next to the executable, with a small
+`skins/default/manifest.json` stub. It is deliberately not a Qt resource: this
+is the seed of the future `.orskin` system. See `docs/gui/README.md` for the
+mockup notes and current RTL caveats.
 
 ## Usage
 
@@ -369,6 +412,8 @@ truncated for brevity.
 | `src/auditor.{h,cpp}` | Folder scanning, checksum indexing, parallel matching, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation over the auditor. |
 | `src/cli.cpp` | `dater` command-line front end. |
+| `gui/` | Optional Qt6 Widgets `dater-gui` mockup. Links only to `include/dater.h`; never includes internal headers. |
+| `skins/default/` | Runtime QSS skin and `manifest.json` stub copied next to `dater-gui`. |
 | `third_party/miniz/` | Vendored miniz (zlib license). |
 | `third_party/nlohmann/` | Vendored nlohmann/json single header (MIT). |
 | `tests/` | Catch2 tests and fixture DATs/ROMs. |
@@ -486,12 +531,16 @@ The suite covers:
 - Platform-signature sniffing for both Saturn variants, both Sega CD variants,
   PC-Engine CD, Neo Geo CD, generic files with no hint, and regression checks
   that GameCube/CHD classification and reports are unchanged.
+- Optional GUI screenshot smoke test when Qt6 is present; the same CTest suite
+  drops back to the CLI/core tests when Qt6 is unavailable.
 
 ## Roadmap
 
 Not in 0.7.0, deliberately:
 
-- GUI (the core is a clean library with a C ABI, so a GUI/FFI can sit on top).
+- Full GUI feature wiring. The `feat/gui-mockup` branch ships a visual review
+  pass only; it does not wire every CLI flag or implement dedup/repack actions
+  from the GUI.
 - Disc writing, block extraction/storage, or disc-image rebuilding. GameCube
   metadata and CHD header reporting are read-only; Wii and other disc formats
   are not implemented.

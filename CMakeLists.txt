@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DATER_WERROR "Treat compiler warnings as errors" OFF)
 option(DATER_BUILD_TESTS "Build the unit and CLI tests" ON)
+option(DATER_BUILD_GUI "Build the optional Qt6 Widgets GUI mockup when Qt6 is available" ON)
 
 set(DATER_SOURCES
   src/xml.cpp
@@ -90,6 +91,15 @@ install(TARGETS dater_static dater_shared dater_cli
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib)
 install(FILES include/dater.h DESTINATION include)
+
+if(DATER_BUILD_GUI)
+  find_package(Qt6 COMPONENTS Widgets Concurrent QUIET)
+  if(Qt6_FOUND)
+    add_subdirectory(gui)
+  else()
+    message(STATUS "Qt6 Widgets not found; skipping the optional dater-gui target")
+  endif()
+endif()
 
 if(DATER_BUILD_TESTS)
   enable_testing()
@@ -227,4 +237,12 @@ if(DATER_BUILD_TESTS)
       --folder ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multi/roms)
   set_tests_properties(dater_cli_dat_and_dat_dir_error PROPERTIES
     PASS_REGULAR_EXPRESSION "mutually exclusive")
+
+  if(TARGET dater-gui)
+    add_test(NAME dater_gui_screenshots
+      COMMAND dater-gui --screenshots
+        ${CMAKE_CURRENT_BINARY_DIR}/gui-screenshots)
+    set_tests_properties(dater_gui_screenshots PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
 endif()

@@ -6,7 +6,8 @@ the DaTer repository. Read this before changing code or cutting a release.
 DaTer is a cross-platform ROM auditor and organizer: it reads DAT files, scans
 a ROM folder (including ZIP archives), classifies every set as correct,
 misnamed, bad or missing, and plans content-addressable dedup fixes. It is a
-C++17 library plus CLI, licensed GPL-3.0-only.
+C++17 library plus CLI, with an optional Qt6 Widgets GUI mockup, licensed
+GPL-3.0-only.
 
 ---
 
@@ -14,7 +15,7 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 
 | Path | What it is |
 |------|------------|
-| `include/dater.h` | Public C ABI. Keep it C-compatible and stable; a future GUI/FFI binds here. |
+| `include/dater.h` | Public C ABI. Keep it C-compatible and stable; the optional GUI and future FFI bind here. |
 | `src/xml.{h,cpp}` | Streaming XML scanner (`on_start`/`on_end`/`on_text`) with entity decoding, CDATA, comments, DOCTYPE and processing instructions. |
 | `src/header.{h,cpp}` | Console-header detection (NES/FDS/Lynx/SNES/A7800/PCE/PSID/SPC) and payload offsets. |
 | `src/hash.{h,cpp}` | Hand-rolled streaming CRC32, MD5 and SHA1, including payload hashes after a detected header. **No external crypto libraries.** |
@@ -34,6 +35,8 @@ C++17 library plus CLI, licensed GPL-3.0-only.
 | `src/auditor.{h,cpp}` | Folder scanning (`scan_units`), per-DAT matching/reporting (`audit_scanned`), checksum index, thread pool, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation (`dater_version`, `dater_audit_json`, …). |
 | `src/cli.cpp` | `dater` command-line front end. |
+| `gui/` | Optional Qt6 Widgets `dater-gui` visual mockup. May include only `include/dater.h`, never `src/*` internals. |
+| `skins/default/` | Runtime `default.qss` and `manifest.json` stub, copied next to `dater-gui`. |
 | `third_party/miniz/` | Vendored miniz (zlib license). |
 | `third_party/nlohmann/` | Vendored nlohmann/json single header (MIT). |
 | `tests/` | Catch2 v2.13.10 tests and fixture DATs/ROMs. |
@@ -44,8 +47,9 @@ Conventions:
 - C++17, no exceptions-as-control-flow, no external runtime dependencies
   beyond vendored miniz and nlohmann/json. Do not add OpenSSL, Botan, pugixml,
   libzip, or a package manager dependency.
-- Keep the core headless. The CLI is the only front end today; a GUI/FFI can
-  sit on top of `include/dater.h`.
+- Keep the core headless. The CLI and optional Qt6 GUI are separate front ends;
+  both consume `include/dater.h`. Qt6 must never become a requirement for
+  building `dater_cli`, `dater_static`, `dater_shared` or `dater_tests`.
 - Warnings are part of the gate: `-Wall -Wextra -Wpedantic` (MSVC `/W4
   /permissive-`). CI configures with `-DDATER_WERROR=ON`.
 - Public C symbols use the `dater_` prefix and `DATER_API`.
@@ -77,9 +81,47 @@ Acceptance smoke tests:
 The first configure fetches the Catch2 v2.13.10 single header via
 `FetchContent`, so it needs network access. Everything else builds offline.
 
+### Optional GUI mockup
+
+`DATER_BUILD_GUI` defaults to `ON`, but CMake only adds `dater-gui` when
+`find_package(Qt6 COMPONENTS Widgets Concurrent QUIET)` succeeds. Use
+`-DDATER_BUILD_GUI=OFF` or `-DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON` to prove the
+core/CLI/test path still configures without Qt6.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDATER_WERROR=ON
+cmake --build build --parallel --target dater-gui
+QT_QPA_PLATFORM=offscreen ./build/gui/dater-gui --screenshots docs/gui/screenshots
+ctest --test-dir build --output-on-failure
+```
+
+Qt6 packages: Debian/Ubuntu `qt6-base-dev qt6-base-dev-tools`; Fedora
+`qt6-qtbase-devel`; macOS `brew install qt` plus
+`-DCMAKE_PREFIX_PATH="$(brew --prefix qt)"`; Windows Qt Online Installer
+(MSVC 2019/2022 64-bit) or `vcpkg install qtbase`.
+
+The GUI loads `skins/default/default.qss` at runtime from next to the
+executable. Do not move it into a Qt resource file: the runtime folder is the
+seed of the future `.orskin` system. `--rtl` is a QA flag for the mirrored
+layout; see `docs/gui/README.md` for current caveats.
+
 ---
 
 ## 3. Domain & regression guardrails
+
+### GUI boundaries
+
+- `gui/` links `dater_static` and Qt6 only. It must not include `src/auditor.h`,
+  `src/dedup.h`, `src/organizer.h` or any other internal header; go through
+  `include/dater.h`.
+- Qt6 is optional. Never add Qt includes or link requirements to the core,
+  CLI or test targets.
+- Status labels are DaTer's existing `SetStatus` values: Correct, Misnamed,
+  Bad, Missing. Do not invent GUI-only status names.
+- The stylesheet is runtime data under `skins/default/`, not a compiled
+  resource. Keep the skin format small until the `.orskin` phase.
+- The GUI must not block the window for audit/organize work. Use the bottom
+  progress panel (or another non-modal surface) and keep the table usable.
 
 ### Streaming, not DOM
 
@@ -272,6 +314,8 @@ Notes:
 |------|---------|
 | Configure + build | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel` |
 | Tests | `ctest --test-dir build --output-on-failure` |
+| GUI build (optional) | `cmake --build build --parallel --target dater-gui` |
+| GUI screenshots | `QT_QPA_PLATFORM=offscreen ./build/gui/dater-gui --screenshots docs/gui/screenshots` |
 | Audit fixtures | `./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms` |
 | JSON audit | `./build/dater --dat tests/fixtures/sample.dat --folder tests/fixtures/roms --json` |
 | Rename preview | `./build/dater --dat <dat> --folder <dir> --rename` |
