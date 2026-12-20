@@ -8,6 +8,16 @@ All notable changes to DaTer are documented here. The format follows
 
 ### Added
 
+- DeTa brand assets under `assets/branding/`: transparent mascot PNG, pixel-grid
+  sidebar mark, approved source art and licensing notes.
+- Lucide icon set under `assets/icons/lucide/` (ISC) with a Qt6 SVG loader that
+  tints icons at runtime. Audit/Settings navigation, pickers, run/pause/cancel,
+  settings tabs and skin actions now pair icons with visible text.
+- About tab with the DeTa mascot and an explicit note that audit status stays
+  text-labeled; empty state with the mascot and a primary "Run your first audit"
+  action. Normal launches now start on the empty state instead of demo rows.
+- `dater_gui_screenshots_check` CTest and a five-screen `--screenshots` capture
+  (main results, progress, settings, About, empty state).
 - Optional Qt6 Widgets `dater-gui` visual mockup for the audit workspace,
   non-blocking progress area and settings stub. It is built only when Qt6 is
   available and links only through `include/dater.h`.
@@ -17,11 +27,18 @@ All notable changes to DaTer are documented here. The format follows
 
 ### Changed
 
+- The GUI now requires Qt6 Svg in addition to Widgets/Concurrent. Brand and
+  icon assets are copied next to `dater-gui` at build time and installed with
+  the target.
+- The sidebar has a `WORKSPACE` section label and icons; settings tabs have
+  icons and section labels. Status-bar messages avoid trailing punctuation and
+  use 8px contents margins so RTL bidi does not move a period to the leading
+  edge.
 - `DATER_BUILD_GUI` CMake option (default `ON`); Qt6 is auto-detected and
   skipped when unavailable. The CLI, core libraries and tests keep building
   without Qt6.
 - README, AGENTS and `docs/gui/README.md` document Qt6 packages, screenshot
-  capture and current RTL caveats.
+  capture, branding rules, icon licensing and current RTL caveats.
 
 ## [0.7.0] - 2026-12-13
 

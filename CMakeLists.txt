@@ -93,11 +93,11 @@ install(TARGETS dater_static dater_shared dater_cli
 install(FILES include/dater.h DESTINATION include)
 
 if(DATER_BUILD_GUI)
-  find_package(Qt6 COMPONENTS Widgets Concurrent QUIET)
+  find_package(Qt6 COMPONENTS Widgets Concurrent Svg QUIET)
   if(Qt6_FOUND)
     add_subdirectory(gui)
   else()
-    message(STATUS "Qt6 Widgets not found; skipping the optional dater-gui target")
+    message(STATUS "Qt6 Widgets/Concurrent/Svg not found; skipping the optional dater-gui target")
   endif()
 endif()
 
@@ -239,10 +239,15 @@ if(DATER_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION "mutually exclusive")
 
   if(TARGET dater-gui)
+    set(DATER_GUI_SHOT_DIR ${CMAKE_CURRENT_BINARY_DIR}/gui-screenshots)
     add_test(NAME dater_gui_screenshots
-      COMMAND dater-gui --screenshots
-        ${CMAKE_CURRENT_BINARY_DIR}/gui-screenshots)
+      COMMAND dater-gui --screenshots ${DATER_GUI_SHOT_DIR})
     set_tests_properties(dater_gui_screenshots PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME dater_gui_screenshots_check
+      COMMAND ${CMAKE_COMMAND} -DSHOT_DIR=${DATER_GUI_SHOT_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gui_screenshots.cmake)
+    set_tests_properties(dater_gui_screenshots_check PROPERTIES
+      DEPENDS dater_gui_screenshots)
   endif()
 endif()

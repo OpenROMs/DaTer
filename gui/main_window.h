@@ -18,6 +18,7 @@ class QTimer;
 namespace dater_gui {
 
 class DetailsPanel;
+class EmptyStateWidget;
 class ProgressPanel;
 class SettingsPage;
 
@@ -38,6 +39,8 @@ class MainWindow : public QMainWindow {
   void setTechnicalVisible(bool visible);
   void showAuditPage();
   void showSettingsPage();
+  void showAboutPage();
+  void showEmptyState();
   void showProgressDemo();
 
  private slots:
@@ -85,7 +88,9 @@ class MainWindow : public QMainWindow {
   QLabel* results_count_ = nullptr;
   QLineEdit* filter_ = nullptr;
   QComboBox* status_filter_ = nullptr;
+  QStackedWidget* results_stack_ = nullptr;
   QTableWidget* table_ = nullptr;
+  EmptyStateWidget* empty_state_ = nullptr;
   DetailsPanel* details_ = nullptr;
   ProgressPanel* progress_ = nullptr;
   QTimer* progress_timer_ = nullptr;

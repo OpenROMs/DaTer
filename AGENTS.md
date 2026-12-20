@@ -35,8 +35,10 @@ GPL-3.0-only.
 | `src/auditor.{h,cpp}` | Folder scanning (`scan_units`), per-DAT matching/reporting (`audit_scanned`), checksum index, thread pool, classification, rename planner, text/JSON renderers. |
 | `src/c_api.cpp` | C ABI implementation (`dater_version`, `dater_audit_json`, …). |
 | `src/cli.cpp` | `dater` command-line front end. |
-| `gui/` | Optional Qt6 Widgets `dater-gui` visual mockup. May include only `include/dater.h`, never `src/*` internals. |
+| `gui/` | Optional Qt6 Widgets `dater-gui` visual mockup (`icon_loader` for tinted Lucide SVGs, `empty_state` for the mascot onboarding state). May include only `include/dater.h`, never `src/*` internals. |
 | `skins/default/` | Runtime `default.qss` and `manifest.json` stub, copied next to `dater-gui`. |
+| `assets/branding/` | DeTa mascot mark, transparent mascot PNG and approved source art. GPL-3.0-only. Decorative only. |
+| `assets/icons/lucide/` | Vendored Lucide SVGs (ISC) on the 24x24 grid. Tinted at load time; do not edit the SVGs. |
 | `third_party/miniz/` | Vendored miniz (zlib license). |
 | `third_party/nlohmann/` | Vendored nlohmann/json single header (MIT). |
 | `tests/` | Catch2 v2.13.10 tests and fixture DATs/ROMs. |
@@ -84,7 +86,7 @@ The first configure fetches the Catch2 v2.13.10 single header via
 ### Optional GUI mockup
 
 `DATER_BUILD_GUI` defaults to `ON`, but CMake only adds `dater-gui` when
-`find_package(Qt6 COMPONENTS Widgets Concurrent QUIET)` succeeds. Use
+`find_package(Qt6 COMPONENTS Widgets Concurrent Svg QUIET)` succeeds. Use
 `-DDATER_BUILD_GUI=OFF` or `-DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON` to prove the
 core/CLI/test path still configures without Qt6.
 
@@ -95,14 +97,15 @@ QT_QPA_PLATFORM=offscreen ./build/gui/dater-gui --screenshots docs/gui/screensho
 ctest --test-dir build --output-on-failure
 ```
 
-Qt6 packages: Debian/Ubuntu `qt6-base-dev qt6-base-dev-tools`; Fedora
-`qt6-qtbase-devel`; macOS `brew install qt` plus
+Qt6 packages: Debian/Ubuntu `qt6-base-dev qt6-base-dev-tools qt6-svg-dev`;
+Fedora `qt6-qtbase-devel qt6-qtsvg-devel`; macOS `brew install qt` plus
 `-DCMAKE_PREFIX_PATH="$(brew --prefix qt)"`; Windows Qt Online Installer
-(MSVC 2019/2022 64-bit) or `vcpkg install qtbase`.
+(MSVC 2019/2022 64-bit, including Qt SVG) or `vcpkg install qtbase qtsvg`.
 
-The GUI loads `skins/default/default.qss` at runtime from next to the
-executable. Do not move it into a Qt resource file: the runtime folder is the
-seed of the future `.orskin` system. `--rtl` is a QA flag for the mirrored
+The GUI loads `skins/default/default.qss` and `assets/` at runtime from next to
+the executable. Do not move them into a Qt resource file: the runtime folders
+are the seed of the future `.orskin` system. `--screenshots` emits five PNGs
+and CTest checks that all five exist. `--rtl` is a QA flag for the mirrored
 layout; see `docs/gui/README.md` for current caveats.
 
 ---
@@ -122,6 +125,28 @@ layout; see `docs/gui/README.md` for current caveats.
   resource. Keep the skin format small until the `.orskin` phase.
 - The GUI must not block the window for audit/organize work. Use the bottom
   progress panel (or another non-modal surface) and keep the table usable.
+
+### Branding and icons
+
+- DeTa is decorative brand identity. Keep it to the sidebar mark, the About
+  tab, the empty state and the window/app icon. Never put the mascot in the results table, status
+  badges, progress panel or anywhere that could imply audit state.
+- Status stays textual: `Correct`, `Misnamed`, `Bad` and `Missing` are the
+  existing text-labeled pills. Do not add mascot expressions, status icons or
+  icon-only status indicators.
+- Use only `assets/icons/lucide/` for UI icons. They are Lucide (ISC) on a
+  24x24 grid and are tinted at load time by `gui/icon_loader`; do not edit the
+  SVG files or add a second icon family.
+- Every button and tab pairs its icon with a visible text label. Do not ship
+  icon-only actions. The current set is direction-neutral; do not add
+  directional arrows without an RTL-mirrored variant.
+- The cyan/magenta neon belongs to the mascot asset only. Do not add new
+  brand-colored accents to `default.qss`; keep the Phase 8 dark surface, blue
+  focus accent and four status colors.
+- Keep small text above the 4.5:1 contrast target. The new section labels use
+  `#7d8fa6`/`#8b9bb0` on dark surfaces. Do not lower existing contrast.
+- No animation, bounce, sound or interactive mascot. The mascot is a static
+  illustration.
 
 ### Streaming, not DOM
 

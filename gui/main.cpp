@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "dater.h"
+#include "icon_loader.h"
 #include "main_window.h"
 
 namespace {
@@ -57,8 +58,9 @@ int main(int argc, char** argv) {
         "Usage:\n"
         "  dater-gui [--screenshots <dir>] [--rtl]\n\n"
         "Options:\n"
-        "  --screenshots <dir>  Render the audit, progress and settings screens\n"
-        "                       to PNG files and exit (offscreen by default).\n"
+        "  --screenshots <dir>  Render the audit, progress, settings, About and\n"
+        "                       empty-state screens to PNG files and exit\n"
+        "                       (offscreen by default).\n"
         "  --rtl                Force right-to-left layout (mockup QA).\n"
         "  --version            Print the GUI version and exit.\n"
         "  --help               Show this help.\n",
@@ -82,6 +84,11 @@ int main(int argc, char** argv) {
   QApplication::setApplicationName(QStringLiteral("DaTer"));
   QApplication::setApplicationVersion(QStringLiteral(DATER_VERSION));
   QApplication::setOrganizationName(QStringLiteral("OpenROMs"));
+  QIcon app_icon(dater_gui::assetPath(QStringLiteral("branding/deta-app-icon.png")));
+  if (app_icon.isNull()) {
+    app_icon = QIcon(dater_gui::brandMarkPixmap(QSize(64, 64)));
+  }
+  QApplication::setWindowIcon(app_icon);
 
   const QString font_family = pickFont();
   if (!font_family.isEmpty()) {
@@ -109,25 +116,41 @@ int main(int argc, char** argv) {
   }
 
   QDir().mkpath(screenshot_dir);
-  QTimer::singleShot(350, &app, [&window, screenshot_dir] {
+  QTimer::singleShot(350, &app, [&app, &window, screenshot_dir] {
+    bool all_saved = true;
     window.loadDemoResults();
     window.showAuditPage();
     window.setTechnicalVisible(true);
     window.selectGame(QStringLiteral("Streets of Rage 2 (USA)"));
     if (!savePng(&window, QDir(screenshot_dir).filePath(QStringLiteral("01-main-results.png")))) {
       std::fprintf(stderr, "Failed to save main-results screenshot\n");
+      all_saved = false;
     }
 
     window.showProgressDemo();
     if (!savePng(&window, QDir(screenshot_dir).filePath(QStringLiteral("02-audit-progress.png")))) {
       std::fprintf(stderr, "Failed to save progress screenshot\n");
+      all_saved = false;
     }
 
     window.showSettingsPage();
     if (!savePng(&window, QDir(screenshot_dir).filePath(QStringLiteral("03-settings.png")))) {
       std::fprintf(stderr, "Failed to save settings screenshot\n");
+      all_saved = false;
     }
-    QApplication::quit();
+
+    window.showAboutPage();
+    if (!savePng(&window, QDir(screenshot_dir).filePath(QStringLiteral("04-about.png")))) {
+      std::fprintf(stderr, "Failed to save about screenshot\n");
+      all_saved = false;
+    }
+
+    window.showEmptyState();
+    if (!savePng(&window, QDir(screenshot_dir).filePath(QStringLiteral("05-empty-state.png")))) {
+      std::fprintf(stderr, "Failed to save empty-state screenshot\n");
+      all_saved = false;
+    }
+    app.exit(all_saved ? 0 : 1);
   });
   return app.exec();
 }

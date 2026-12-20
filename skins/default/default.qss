@@ -51,6 +51,21 @@ QLabel[role="field-label"] {
   font-weight: 600;
 }
 
+QLabel[role="nav-section"] {
+  color: #7d8fa6;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  padding: 0 6px;
+}
+
+QLabel[role="section"] {
+  color: #8b9bb0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
 QLabel[role="stat-value"] {
   color: #f8fafc;
   font-size: 26px;
@@ -385,10 +400,12 @@ QFrame[swatch="bad"] { background-color: #f87171; border: 0; border-radius: 5px;
 QFrame[swatch="muted"] { background-color: #475569; border: 0; border-radius: 5px; }
 
 QLabel#BrandMark {
-  background-color: #2f6fed;
-  border: 1px solid #4f8cff;
-  border-radius: 10px;
-  color: #ffffff;
-  font-size: 18px;
-  font-weight: 800;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+QFrame[divider="true"] {
+  background-color: #1d2936;
+  border: 0;
 }

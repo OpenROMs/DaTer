@@ -9,3 +9,8 @@ tests/fixtures/multi/roms/*.bin -text
 
 # Review screenshots are binary artifacts.
 docs/gui/screenshots/*.png binary
+
+# Branding and icon assets.
+assets/branding/*.png binary
+assets/branding/source/*.jpg binary
+assets/icons/lucide/*.svg text eol=lf

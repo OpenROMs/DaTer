@@ -18,9 +18,16 @@
 #include <QVBoxLayout>
 
 #include "dater.h"
+#include "icon_loader.h"
 
 namespace dater_gui {
 namespace {
+
+QLabel* sectionLabel(const QString& text, QWidget* parent) {
+  auto* label = new QLabel(text, parent);
+  label->setProperty("role", "section");
+  return label;
+}
 
 QFrame* swatch(QWidget* parent, const QString& name) {
   auto* frame = new QFrame(parent);
@@ -42,6 +49,7 @@ QWidget* makeAppearanceTab(QWidget* parent) {
   intro->setProperty("role", "muted");
   intro->setWordWrap(true);
   layout->addWidget(intro);
+  layout->addWidget(sectionLabel(QStringLiteral("Theme & skin"), page));
 
   auto* form = new QFormLayout();
   form->setHorizontalSpacing(18);
@@ -68,7 +76,11 @@ QWidget* makeAppearanceTab(QWidget* parent) {
   actions->setSpacing(8);
   auto* reload = new QPushButton(QStringLiteral("Reload skin"), page);
   reload->setObjectName(QStringLiteral("PrimaryButton"));
+  reload->setIcon(lucideIcon(QStringLiteral("refresh-cw"), QColor("#ffffff"), 16));
+  reload->setIconSize(QSize(16, 16));
   auto* open = new QPushButton(QStringLiteral("Open skins folder"), page);
+  open->setIcon(lucideIcon(QStringLiteral("folder-open"), QColor("#8fb4ff"), 16));
+  open->setIconSize(QSize(16, 16));
   actions->addWidget(reload);
   actions->addWidget(open);
   actions->addStretch(1);
@@ -128,6 +140,7 @@ QWidget* makeAuditTab(QWidget* parent) {
   note->setProperty("role", "muted");
   note->setWordWrap(true);
   layout->addWidget(note);
+  layout->addWidget(sectionLabel(QStringLiteral("Hashing & scanning"), page));
 
   auto* md5 = new QCheckBox(QStringLiteral("Compute MD5 hashes"), page);
   auto* sha1 = new QCheckBox(QStringLiteral("Compute SHA1 hashes"), page);
@@ -139,6 +152,8 @@ QWidget* makeAuditTab(QWidget* parent) {
   layout->addWidget(sha1);
   layout->addWidget(recursive);
   layout->addWidget(verify);
+  layout->addSpacing(4);
+  layout->addWidget(sectionLabel(QStringLiteral("Performance"), page));
 
   auto* form = new QFormLayout();
   form->setHorizontalSpacing(18);
@@ -159,20 +174,47 @@ QWidget* makeAboutTab(QWidget* parent) {
   layout->setContentsMargins(20, 20, 20, 20);
   layout->setSpacing(10);
 
-  auto* name = new QLabel(QStringLiteral("DaTer GUI mockup"), page);
+  auto* art = new QLabel(page);
+  art->setAlignment(Qt::AlignCenter);
+  art->setPixmap(mascotPixmap(QSize(200, 200)));
+  layout->addWidget(art, 0, Qt::AlignHCenter);
+
+  auto* name = new QLabel(QStringLiteral("Meet DeTa"), page);
   name->setProperty("role", "h1");
+  name->setAlignment(Qt::AlignCenter);
   layout->addWidget(name);
+  auto* tagline = new QLabel(
+      QStringLiteral("DaTer's archive-cabinet mascot, keeping watch over the "
+                     "collection."),
+      page);
+  tagline->setProperty("role", "muted");
+  tagline->setAlignment(Qt::AlignCenter);
+  tagline->setWordWrap(true);
+  layout->addWidget(tagline);
+
+  auto* guardrail = new QLabel(
+      QStringLiteral("Brand mascot only. Correct, Misnamed, Bad and Missing "
+                     "are always the text-labeled badges in the results table, "
+                     "never a mascot expression."),
+      page);
+  guardrail->setProperty("role", "muted");
+  guardrail->setAlignment(Qt::AlignCenter);
+  guardrail->setWordWrap(true);
+  layout->addWidget(guardrail);
+
   auto* version = new QLabel(
       QStringLiteral("Version %1 · core C ABI %2")
           .arg(QStringLiteral(DATER_VERSION), QString::fromLatin1(dater_version())),
       page);
   version->setProperty("role", "muted");
+  version->setAlignment(Qt::AlignCenter);
   layout->addWidget(version);
   auto* license = new QLabel(
       QStringLiteral("GPL-3.0-only. This first pass is a visual review build; "
                      "audit, dedup and organize wiring is intentionally partial."),
       page);
   license->setProperty("role", "muted");
+  license->setAlignment(Qt::AlignCenter);
   license->setWordWrap(true);
   layout->addWidget(license);
   layout->addStretch(1);
@@ -197,11 +239,26 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
   subtitle->setWordWrap(true);
   layout->addWidget(subtitle);
 
-  auto* tabs = new QTabWidget(this);
-  tabs->addTab(makeAppearanceTab(tabs), QStringLiteral("Appearance"));
-  tabs->addTab(makeAuditTab(tabs), QStringLiteral("Audit defaults"));
-  tabs->addTab(makeAboutTab(tabs), QStringLiteral("About"));
-  layout->addWidget(tabs, 1);
+  tabs_ = new QTabWidget(this);
+  tabs_->setIconSize(QSize(16, 16));
+  tabs_->addTab(makeAppearanceTab(tabs_),
+                lucideIcon(QStringLiteral("palette"), QColor("#9fb0c4"), 16),
+                QStringLiteral("Appearance"));
+  tabs_->addTab(makeAuditTab(tabs_),
+                lucideIcon(QStringLiteral("sliders-horizontal"),
+                           QColor("#9fb0c4"), 16),
+                QStringLiteral("Audit defaults"));
+  tabs_->addTab(makeAboutTab(tabs_),
+                lucideIcon(QStringLiteral("info"), QColor("#9fb0c4"), 16),
+                QStringLiteral("About"));
+  tabs_->setTabToolTip(0, QStringLiteral("Theme, skin and palette preview"));
+  tabs_->setTabToolTip(1, QStringLiteral("Hashing, scanning and worker defaults"));
+  tabs_->setTabToolTip(2, QStringLiteral("About DaTer and the DeTa mascot"));
+  layout->addWidget(tabs_, 1);
+}
+
+void SettingsPage::showAboutTab() {
+  if (tabs_ != nullptr) tabs_->setCurrentIndex(2);
 }
 
 }  // namespace dater_gui

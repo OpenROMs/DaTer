@@ -103,17 +103,22 @@ root.
 
 ### Optional Qt6 GUI mockup
 
-Phase 8 adds a visual-review-only `dater-gui` target. It is a Qt6 Widgets
-mockup of the audit workspace, the non-blocking progress area and the settings
-stub. It links only through the public C ABI in `include/dater.h`; the CLI,
-core libraries and tests still build without Qt6.
+Phase 9 adds the DeTa brand mark, a Lucide icon set, an About screen and an
+empty state to the Phase 8 visual-review-only `dater-gui`. It is still a Qt6
+Widgets mockup, not a finished desktop app. It links only through the public
+C ABI in `include/dater.h`; the CLI, core libraries and tests still build
+without Qt6.
 
 | Main results | Audit progress | Settings |
 |---|---|---|
 | ![Main results](docs/gui/screenshots/01-main-results.png) | ![Audit progress](docs/gui/screenshots/02-audit-progress.png) | ![Settings](docs/gui/screenshots/03-settings.png) |
 
+| About DeTa | Empty state | |
+|---|---|---|
+| ![About DeTa](docs/gui/screenshots/04-about.png) | ![Empty state](docs/gui/screenshots/05-empty-state.png) | |
+
 Qt6 is optional. CMake tries `find_package(Qt6 COMPONENTS Widgets Concurrent
-QUIET)` and skips `dater-gui` when Qt6 is unavailable. Set
+Svg QUIET)` and skips `dater-gui` when Qt6 or Qt SVG is unavailable. Set
 `-DDATER_BUILD_GUI=OFF` to skip the search entirely.
 
 ```bash
@@ -123,7 +128,7 @@ cmake --build build --parallel --target dater-gui
 ./build/gui/dater-gui
 ```
 
-Render the three review screenshots without a display:
+Render the five review screenshots without a display:
 
 ```bash
 QT_QPA_PLATFORM=offscreen ./build/gui/dater-gui --screenshots docs/gui/screenshots
@@ -133,16 +138,23 @@ Qt6 packages:
 
 | OS | Packages |
 |---|---|
-| Debian/Ubuntu | `sudo apt install qt6-base-dev qt6-base-dev-tools` |
-| Fedora | `sudo dnf install qt6-qtbase-devel` |
+| Debian/Ubuntu | `sudo apt install qt6-base-dev qt6-base-dev-tools qt6-svg-dev` |
+| Fedora | `sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel` |
 | macOS | `brew install qt` (or `brew install qt@6`), then configure with `-DCMAKE_PREFIX_PATH="$(brew --prefix qt)"` |
-| Windows | Qt Online Installer: Qt 6.x, MSVC 2019/2022 64-bit. Or `vcpkg install qtbase`, then pass the vcpkg toolchain file. |
+| Windows | Qt Online Installer: Qt 6.x, MSVC 2019/2022 64-bit, including Qt SVG. Or `vcpkg install qtbase qtsvg`, then pass the vcpkg toolchain file. |
 
 The GUI loads its stylesheet at runtime from
 `skins/default/default.qss` next to the executable, with a small
 `skins/default/manifest.json` stub. It is deliberately not a Qt resource: this
-is the seed of the future `.orskin` system. See `docs/gui/README.md` for the
-mockup notes and current RTL caveats.
+is the seed of the future `.orskin` system. Brand and icon assets are copied
+from `assets/` next to the executable at build time and installed with the
+target.
+
+DeTa, the archive-cabinet mascot, is decorative: it appears only in the sidebar
+mark, the About tab, the empty state and the window/app icon. Audit status is always the same
+text-labeled Correct/Misnamed/Bad/Missing pills. Icons are Lucide (ISC) and are
+always paired with visible text. See `docs/gui/README.md` for the branding,
+accessibility and current RTL notes.
 
 ## Usage
 

@@ -31,6 +31,8 @@
 
 #include "dater.h"
 #include "details_panel.h"
+#include "empty_state.h"
+#include "icon_loader.h"
 #include "progress_panel.h"
 #include "settings_page.h"
 #include "status_delegate.h"
@@ -106,9 +108,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(&watcher_, &QFutureWatcher<AuditResult>::finished, this,
           &MainWindow::auditFinished);
 
+  statusBar()->setLayoutDirection(Qt::LeftToRight);
+  statusBar()->setContentsMargins(8, 0, 8, 0);
   statusBar()->showMessage(
-      QStringLiteral("Mockup data loaded. Choose a DAT and folder, then run an audit."));
-  loadDemoResults();
+      QStringLiteral("No audit run yet — choose a DAT and ROM folder, then run an audit"));
+  showEmptyState();
   showPage(0);
 }
 
@@ -123,10 +127,12 @@ QWidget* MainWindow::createSidebar() {
 
   auto* brand = new QHBoxLayout();
   brand->setSpacing(10);
-  auto* mark = new QLabel(QStringLiteral("D"), sidebar);
+  auto* mark = new QLabel(sidebar);
   mark->setObjectName(QStringLiteral("BrandMark"));
   mark->setAlignment(Qt::AlignCenter);
-  mark->setFixedSize(36, 36);
+  mark->setFixedSize(44, 44);
+  mark->setPixmap(brandMarkPixmap(QSize(44, 44)));
+  mark->setToolTip(QStringLiteral("DeTa, the DaTer mascot"));
   auto* brand_text = new QVBoxLayout();
   brand_text->setSpacing(0);
   auto* name = new QLabel(QStringLiteral("DaTer"), sidebar);
@@ -135,19 +141,30 @@ QWidget* MainWindow::createSidebar() {
   sub->setProperty("role", "brand-sub");
   brand_text->addWidget(name);
   brand_text->addWidget(sub);
-  brand->addWidget(mark);
+  brand->addWidget(mark, 0, Qt::AlignVCenter);
   brand->addLayout(brand_text, 1);
   layout->addLayout(brand);
-  layout->addSpacing(18);
+  layout->addSpacing(14);
+
+  auto* section = new QLabel(QStringLiteral("WORKSPACE"), sidebar);
+  section->setProperty("role", "nav-section");
+  layout->addWidget(section);
+  layout->addSpacing(4);
 
   audit_nav_ = new QPushButton(QStringLiteral("Audit"), sidebar);
   audit_nav_->setObjectName(QStringLiteral("NavButton"));
   audit_nav_->setCheckable(true);
   audit_nav_->setCursor(Qt::PointingHandCursor);
+  audit_nav_->setIcon(lucideIcon(QStringLiteral("clipboard-check"), QColor("#9fb0c4"), 18));
+  audit_nav_->setIconSize(QSize(18, 18));
+  audit_nav_->setToolTip(QStringLiteral("Audit workspace"));
   settings_nav_ = new QPushButton(QStringLiteral("Settings"), sidebar);
   settings_nav_->setObjectName(QStringLiteral("NavButton"));
   settings_nav_->setCheckable(true);
   settings_nav_->setCursor(Qt::PointingHandCursor);
+  settings_nav_->setIcon(lucideIcon(QStringLiteral("settings"), QColor("#9fb0c4"), 18));
+  settings_nav_->setIconSize(QSize(18, 18));
+  settings_nav_->setToolTip(QStringLiteral("Theme, audit defaults and About"));
 
   auto* group = new QButtonGroup(sidebar);
   group->setExclusive(true);
@@ -157,7 +174,13 @@ QWidget* MainWindow::createSidebar() {
   layout->addWidget(settings_nav_);
   layout->addStretch(1);
 
-  auto* version = new QLabel(QStringLiteral("Mockup v%1").arg(QStringLiteral(DATER_VERSION)),
+  auto* divider = new QFrame(sidebar);
+  divider->setProperty("divider", true);
+  divider->setFixedHeight(1);
+  layout->addWidget(divider);
+  layout->addSpacing(8);
+
+  auto* version = new QLabel(QStringLiteral("Visual mockup v%1").arg(QStringLiteral(DATER_VERSION)),
                              sidebar);
   version->setProperty("role", "muted");
   layout->addWidget(version);
@@ -193,7 +216,7 @@ QWidget* MainWindow::createAuditPage() {
   title_column->addWidget(title);
   title_column->addWidget(subtitle);
   header->addLayout(title_column, 1);
-  auto* demo_chip = new QLabel(QStringLiteral("Mockup data"), page);
+  auto* demo_chip = new QLabel(QStringLiteral("Visual mockup"), page);
   demo_chip->setProperty("chip", true);
   header->addWidget(demo_chip, 0, Qt::AlignTop);
   layout->addLayout(header);
@@ -247,9 +270,11 @@ QWidget* MainWindow::createPickerCard() {
   dat_file_label_ = fieldLabel(QStringLiteral("DAT file"), card);
   dat_file_ = new QLineEdit(card);
   dat_file_->setPlaceholderText(QStringLiteral("path/to/no-intro.dat"));
-  dat_file_browse_ = new QPushButton(QStringLiteral("Browse…"), card);
+  dat_file_browse_ = new QPushButton(QStringLiteral("Browse"), card);
   dat_file_browse_->setObjectName(QStringLiteral("GhostButton"));
   dat_file_browse_->setMinimumWidth(96);
+  dat_file_browse_->setIcon(lucideIcon(QStringLiteral("file-text"), QColor("#8fb4ff"), 16));
+  dat_file_browse_->setIconSize(QSize(16, 16));
   grid->addWidget(dat_file_label_, 0, 0);
   grid->addWidget(dat_file_, 0, 1);
   grid->addWidget(dat_file_browse_, 0, 2);
@@ -257,9 +282,11 @@ QWidget* MainWindow::createPickerCard() {
   dat_dir_label_ = fieldLabel(QStringLiteral("DAT folder"), card);
   dat_dir_ = new QLineEdit(card);
   dat_dir_->setPlaceholderText(QStringLiteral("path/to/dats"));
-  dat_dir_browse_ = new QPushButton(QStringLiteral("Browse…"), card);
+  dat_dir_browse_ = new QPushButton(QStringLiteral("Browse"), card);
   dat_dir_browse_->setObjectName(QStringLiteral("GhostButton"));
   dat_dir_browse_->setMinimumWidth(96);
+  dat_dir_browse_->setIcon(lucideIcon(QStringLiteral("folder"), QColor("#8fb4ff"), 16));
+  dat_dir_browse_->setIconSize(QSize(16, 16));
   grid->addWidget(dat_dir_label_, 1, 0);
   grid->addWidget(dat_dir_, 1, 1);
   grid->addWidget(dat_dir_browse_, 1, 2);
@@ -267,9 +294,11 @@ QWidget* MainWindow::createPickerCard() {
   auto* folder_label = fieldLabel(QStringLiteral("ROM folder"), card);
   folder_ = new QLineEdit(card);
   folder_->setPlaceholderText(QStringLiteral("path/to/roms"));
-  auto* folder_browse = new QPushButton(QStringLiteral("Browse…"), card);
+  auto* folder_browse = new QPushButton(QStringLiteral("Browse"), card);
   folder_browse->setObjectName(QStringLiteral("GhostButton"));
   folder_browse->setMinimumWidth(96);
+  folder_browse->setIcon(lucideIcon(QStringLiteral("folder-open"), QColor("#8fb4ff"), 16));
+  folder_browse->setIconSize(QSize(16, 16));
   grid->addWidget(folder_label, 2, 0);
   grid->addWidget(folder_, 2, 1);
   grid->addWidget(folder_browse, 2, 2);
@@ -280,6 +309,8 @@ QWidget* MainWindow::createPickerCard() {
   run_button_ = new QPushButton(QStringLiteral("Run audit"), card);
   run_button_->setObjectName(QStringLiteral("PrimaryButton"));
   run_button_->setCursor(Qt::PointingHandCursor);
+  run_button_->setIcon(lucideIcon(QStringLiteral("scan-search"), QColor("#ffffff"), 18));
+  run_button_->setIconSize(QSize(18, 18));
   actions->addWidget(run_button_);
   auto* note = new QLabel(
       QStringLiteral("Progress stays in the bottom panel; the results table "
@@ -400,8 +431,14 @@ QWidget* MainWindow::createResultsCard() {
   table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
   table_->setColumnWidth(0, 128);
   table_->setItemDelegateForColumn(0, new StatusDelegate(table_));
-  layout->addWidget(table_, 1);
 
+  empty_state_ = new EmptyStateWidget(card);
+  results_stack_ = new QStackedWidget(card);
+  results_stack_->addWidget(empty_state_);
+  results_stack_->addWidget(table_);
+  layout->addWidget(results_stack_, 1);
+
+  connect(empty_state_, &EmptyStateWidget::runRequested, this, &MainWindow::runAudit);
   connect(table_, &QTableWidget::currentCellChanged, this,
           [this](int row, int, int, int) { updateDetails(row); });
   connect(filter_, &QLineEdit::textChanged, this, [this] { applyFilter(); });
@@ -431,23 +468,70 @@ void MainWindow::showAuditPage() { showPage(0); }
 
 void MainWindow::showSettingsPage() {
   showPage(1);
-  statusBar()->showMessage(QStringLiteral("Settings are a mockup stub for now."));
+  statusBar()->showMessage(QStringLiteral("Settings are a mockup stub for now"));
+}
+
+void MainWindow::showAboutPage() {
+  showSettingsPage();
+  settings_page_->showAboutTab();
+  statusBar()->showMessage(
+      QStringLiteral("DeTa is the brand mascot; audit status stays text-labeled"));
+}
+
+void MainWindow::showEmptyState() {
+  if (progress_timer_ != nullptr) progress_timer_->stop();
+  if (progress_ != nullptr) {
+    progress_->setRunning(false);
+    progress_->hide();
+  }
+  rows_.clear();
+  total_games_ = 0;
+  systems_ = 0;
+  if (table_ != nullptr) {
+    table_->clearContents();
+    table_->setRowCount(0);
+  }
+  if (results_stack_ != nullptr && empty_state_ != nullptr) {
+    results_stack_->setCurrentWidget(empty_state_);
+  }
+  if (empty_state_ != nullptr) empty_state_->setBusy(false);
+  if (filter_ != nullptr) {
+    filter_->clear();
+    filter_->setEnabled(false);
+  }
+  if (status_filter_ != nullptr) {
+    status_filter_->setCurrentIndex(0);
+    status_filter_->setEnabled(false);
+  }
+  if (details_ != nullptr) details_->setVisible(false);
+  if (run_button_ != nullptr) run_button_->setEnabled(true);
+  setStats(0, 0, 0, 0, 0, 0);
+  if (results_count_ != nullptr) results_count_->setText(QStringLiteral("No audit yet"));
+  showPage(0);
+  statusBar()->showMessage(
+      QStringLiteral("No audit run yet — choose a DAT and ROM folder"));
 }
 
 void MainWindow::loadDemoResults() {
   rows_ = demoRows();
   total_games_ = 1284;
   systems_ = 5;
+  if (details_ != nullptr) details_->setVisible(true);
   populateTable();
   setStats(1092, 118, 41, 33, total_games_, systems_);
   updateResultsCount();
   selectGame(QStringLiteral("Streets of Rage 2 (USA)"));
   details_->setTechnicalVisible(true);
   statusBar()->showMessage(
-      QStringLiteral("Mockup data — choose a DAT and ROM folder to run an audit."));
+      QStringLiteral("Mockup data — choose a DAT and ROM folder to run an audit"));
 }
 
 void MainWindow::populateTable() {
+  if (results_stack_ != nullptr && table_ != nullptr) {
+    results_stack_->setCurrentWidget(table_);
+  }
+  if (filter_ != nullptr) filter_->setEnabled(true);
+  if (status_filter_ != nullptr) status_filter_->setEnabled(true);
   table_->setSortingEnabled(false);
   table_->clearContents();
   table_->setRowCount(rows_.size());
@@ -560,7 +644,7 @@ void MainWindow::showProgressDemo() {
       QStringLiteral("2,384 of 3,842 files scanned · reading ZIP entries"));
   progress_->show();
   progress_->setRunning(true);
-  statusBar()->showMessage(QStringLiteral("Audit running in the background."));
+  statusBar()->showMessage(QStringLiteral("Audit running in the background"));
 }
 
 void MainWindow::runAudit() {
@@ -573,12 +657,16 @@ void MainWindow::runAudit() {
                        "this preview uses mockup data."));
     progress_->show();
     progress_->setRunning(true);
-    statusBar()->showMessage(QStringLiteral("DAT-folder preview is running."));
+    if (run_button_ != nullptr) run_button_->setEnabled(false);
+    if (empty_state_ != nullptr) empty_state_->setBusy(true);
+    statusBar()->showMessage(QStringLiteral("DAT-folder preview is running"));
     QTimer::singleShot(900, this, [this] {
       progress_->setProgress(
           100, QStringLiteral("Preview complete"),
           QStringLiteral("Mockup results loaded; multi-DAT C ABI wiring is next."));
       loadDemoResults();
+      if (run_button_ != nullptr) run_button_->setEnabled(true);
+      if (empty_state_ != nullptr) empty_state_->setBusy(false);
       QTimer::singleShot(900, this, [this] {
         progress_->hide();
         progress_->setRunning(false);
@@ -590,7 +678,7 @@ void MainWindow::runAudit() {
   const QString dat = dat_file_->text().trimmed();
   const QString folder = folder_->text().trimmed();
   if (dat.isEmpty() || folder.isEmpty()) {
-    statusBar()->showMessage(QStringLiteral("Choose a DAT file and ROM folder first."));
+    statusBar()->showMessage(QStringLiteral("Choose a DAT file and ROM folder first"));
     return;
   }
   startRealAudit();
@@ -604,7 +692,9 @@ void MainWindow::startRealAudit() {
   progress_->show();
   progress_->setRunning(true);
   progress_->setMockControlsEnabled(false);
-  statusBar()->showMessage(QStringLiteral("Audit running in the background…"));
+  if (run_button_ != nullptr) run_button_->setEnabled(false);
+  if (empty_state_ != nullptr) empty_state_->setBusy(true);
+  statusBar()->showMessage(QStringLiteral("Audit running in the background"));
   progress_timer_->start(120);
 
   const QString dat = dat_file_->text().trimmed();
@@ -634,6 +724,8 @@ void MainWindow::startRealAudit() {
 void MainWindow::auditFinished() {
   progress_timer_->stop();
   audit_running_ = false;
+  if (run_button_ != nullptr) run_button_->setEnabled(true);
+  if (empty_state_ != nullptr) empty_state_->setBusy(false);
   const AuditResult result = watcher_.result();
   progress_->setProgress(100,
                          result.ok ? QStringLiteral("Audit complete")
@@ -643,7 +735,7 @@ void MainWindow::auditFinished() {
   progress_->setRunning(false);
   if (result.ok) {
     populateFromJson(result.json);
-    statusBar()->showMessage(QStringLiteral("Audit complete. Results updated."));
+    statusBar()->showMessage(QStringLiteral("Audit complete — results updated"));
   } else {
     statusBar()->showMessage(QStringLiteral("Audit failed: %1").arg(result.error));
   }
@@ -699,6 +791,7 @@ void MainWindow::populateFromJson(const QString& json) {
   }
 
   populateTable();
+  if (details_ != nullptr) details_->setVisible(true);
   setStats(stats.value(QStringLiteral("correct")).toInt(),
            stats.value(QStringLiteral("misnamed")).toInt(),
            stats.value(QStringLiteral("bad")).toInt(),

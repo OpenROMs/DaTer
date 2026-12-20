@@ -6,6 +6,8 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "icon_loader.h"
+
 namespace dater_gui {
 
 ProgressPanel::ProgressPanel(QWidget* parent) : QFrame(parent) {
@@ -44,9 +46,13 @@ ProgressPanel::ProgressPanel(QWidget* parent) : QFrame(parent) {
   pause_ = new QPushButton(QStringLiteral("Pause"), this);
   pause_->setObjectName(QStringLiteral("GhostButton"));
   pause_->setCheckable(true);
+  pause_->setIcon(lucideIcon(QStringLiteral("pause"), QColor("#8fb4ff"), 16));
+  pause_->setIconSize(QSize(16, 16));
   pause_->setToolTip(QStringLiteral("Mockup control; real pause/resume is not wired yet."));
   cancel_ = new QPushButton(QStringLiteral("Cancel"), this);
   cancel_->setObjectName(QStringLiteral("GhostButton"));
+  cancel_->setIcon(lucideIcon(QStringLiteral("x"), QColor("#8fb4ff"), 16));
+  cancel_->setIconSize(QSize(16, 16));
   cancel_->setToolTip(QStringLiteral("Mockup control; real cancellation is not wired yet."));
   actions->addWidget(pause_);
   actions->addWidget(cancel_);
